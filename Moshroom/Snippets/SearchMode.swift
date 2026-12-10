@@ -26,21 +26,4 @@ import Foundation
 enum SearchMode {
   case general
   case insert
-  case command
-  case host
-  case prompt
-  case help
-  case history
-  
-  func toString() -> String {
-    switch self {
-    case .general: return "General"
-    case .insert: return "Insert"
-    case .command: return "Command"
-    case .host: return "Host"
-    case .prompt: return "AI"
-    case .help: return "Help"
-    case .history: return "History"
-    }
-  }
 }

@@ -747,7 +747,7 @@ class SpaceController: UIViewController {
   func showAlert(msg: String) {
     moshroomDirectInput.resignFirstResponder()
     let ctrl = UIAlertController(title: "Error", message: msg, preferredStyle: .alert)
-    ctrl.addAction(UIAlertAction(title: "Ok", style: .default) { [weak self] _ in
+    ctrl.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
       DispatchQueue.main.async { self?.moshroomRestoreKeyboardOwner() }
     })
     self.present(ctrl, animated: true)

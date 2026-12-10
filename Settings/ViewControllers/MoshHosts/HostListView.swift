@@ -205,7 +205,7 @@ struct HostListView: View {
               Menu {
                 Section(header: Text("Order")) {
                   SortButton(label: "Alias",    sortType: $_state.sortType, asc: .aliasAsc, desc: .aliasDesc)
-                  SortButton(label: "HostName", sortType: $_state.sortType, asc: .hostNameAsc, desc: .hostNameDesc)
+                  SortButton(label: "Address",  sortType: $_state.sortType, asc: .hostNameAsc, desc: .hostNameDesc)
                 }
                 Section(header: Text("Hosts File")) {
                   Button { _export() } label: { Label("Export Hosts\u{2026}", systemImage: "square.and.arrow.up") }
@@ -217,8 +217,10 @@ struct HostListView: View {
                   .contentShape(Rectangle())
               }
               .menuIndicator(.hidden)   // no system disclosure caret over the house chip
+              .accessibilityLabel("Sort and hosts file")
             )
           Button(action: _addHost, label: { MoshNavGlyph(systemName: "plus") })
+            .accessibilityLabel("New host")
         }
       }
     }

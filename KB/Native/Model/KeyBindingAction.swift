@@ -133,14 +133,6 @@ enum KeyBindingAction: Codable, Identifiable {
     }
   }
   
-  var isHexStringInput: Bool {
-    switch self {
-    case .hex(_, stringInput: let stringInput, comment: let comment):
-      return comment == nil && stringInput != nil
-    default: return false
-    }
-  }
-  
   static func press(_ keyCode: KeyCode, _ mods: UIKeyModifierFlags) -> KeyBindingAction {
     KeyBindingAction.press(keyCode, mods: mods.rawValue)
   }
@@ -196,14 +188,6 @@ enum KeyBindingAction: Codable, Identifiable {
       return "Press \(sym)"
     case .command(let cmd): return cmd.title
     case .none: return "none"
-    }
-  }
-  
-  var titleWithoutValue: String {
-    switch self {
-    case .hex(_, stringInput: let stringInput, comment: let comment):
-      return comment ?? (stringInput != nil ? "Send Input" : "Send Hex Code")
-    default: return title
     }
   }
   

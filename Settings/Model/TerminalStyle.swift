@@ -91,8 +91,6 @@ extension TerminalStyle {
       case themeNotFound(name: String)
       case fontNotFound(name: String)
     }
-
-    var hasWarnings: Bool { !warnings.isEmpty }
   }
 
   func resolved() -> Resolved {

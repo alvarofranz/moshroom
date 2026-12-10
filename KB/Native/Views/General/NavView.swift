@@ -115,25 +115,6 @@ struct MoshNavLabel: View {
   }
 }
 
-/// One nav-bar toolbar item that never gets the system's shared glass platter. Since the iOS 26
-/// SDK, bare bar items are wrapped in a system capsule that renders mis-padded on Mac Catalyst
-/// (glyphs pinned high inside a taller pill) — the house chips above carry their own background,
-/// so the platter is hidden and the buttons draw the same everywhere. Also applies the Catalyst
-/// borderless fix so Mac never adds its own bordered chrome on top.
-struct MoshNavBarItem<Content: View>: ToolbarContent {
-  let placement: ToolbarItemPlacement
-  @ViewBuilder let content: () -> Content
-
-  var body: some ToolbarContent {
-    if #available(iOS 26.0, *) {
-      ToolbarItem(placement: placement) { content().moshCatalystPlainButtons() }
-        .sharedBackgroundVisibility(.hidden)
-    } else {
-      ToolbarItem(placement: placement) { content().moshCatalystPlainButtons() }
-    }
-  }
-}
-
 // MARK: - Full-screen hub chrome (in-content header, no system nav bar)
 //
 // Every full-screen surface (launcher, Moshtabs, Moshxplore, Moshvault, and all of Settings) drops the
@@ -169,6 +150,8 @@ struct MoshHubHeader<Leading: View, Trailing: View>: View {
         .font(.system(size: 17, weight: .semibold))
         .foregroundColor(.primary)
         .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .padding(.horizontal, 84)      // clear of the chips on either side at phone width
       HStack(spacing: 8) {
         leading()
         Spacer()

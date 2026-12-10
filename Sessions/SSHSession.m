@@ -38,8 +38,6 @@
 #import "SSHSession.h"
 #import "MoshroomPaths.h"
 
-#define REQUEST_TTY_AUTO 0
-#define REQUEST_TTY_NO 1
 #define REQUEST_TTY_YES 2
 #define REQUEST_TTY_FORCE 3
 

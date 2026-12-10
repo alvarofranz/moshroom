@@ -330,15 +330,6 @@ fileprivate class SSHClientControl {
     return self.host == host && config == self.config ? true : false
   }
 }
-/*
-fileprivate protocol TunnelControl {
-  func close()
-}
-
-extension SSHPortForwardListener: TunnelControl {}
-
-extension SSHPortForwardClient: TunnelControl {}
- */
 extension PortForwardInfo: Hashable {
   public func hash(into hasher: inout Hasher) {
     hasher.combine(self.localPort)

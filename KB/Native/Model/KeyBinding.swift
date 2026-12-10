@@ -103,24 +103,6 @@ class KeyBinding: ObservableObject, Codable {
     return key
   }
   
-  func cycle(token: KeyToken) {
-    guard let code = token.keyCode else {
-      return
-    }
-    let loc = (token.loc + 1) % 3
-    switch code {
-      case .shiftLeft, .shiftRight:
-        shiftLoc = loc
-      case .controlLeft, .controlRight:
-        controlLoc = loc
-      case .optionLeft, .optionRight:
-        optionLoc = loc
-      case .commandLeft, .commandRight:
-        commandLoc = loc
-      default: break
-    }
-  }
-  
   
   func cycle(keyCode: KeyCode) {
     guard let idx = keys.firstIndex(of: keyCode.id)

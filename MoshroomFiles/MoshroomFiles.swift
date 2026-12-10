@@ -33,7 +33,6 @@ public typealias MoshroomFilesAttributeKey = FileAttributeKey
 // to work while still respecting the proper interface everywhere.
 public extension MoshroomFilesAttributeKey {
   static let name: FileAttributeKey = FileAttributeKey("fileName")
-  static let symbolicLinkTargetInfo: FileAttributeKey = FileAttributeKey("symbolicLinkTargetInfo")
 }
 
 public typealias FileAttributes = [MoshroomFilesAttributeKey: Any]

@@ -398,6 +398,7 @@ struct KeyListView: View {
           Button(action: { toggleNewKeyView() }) {
             MoshNavGlyph(systemName: "plus")
           }
+          .accessibilityLabel("New key")
         }
       }
     }

@@ -223,26 +223,6 @@ static void __mirrorICloudSyncFlag(BOOL enabled) {
   __mirrorICloudSyncFlag(defaults.iCloudSyncEnabled);
 }
 
-+ (void)setCursorBlink:(BOOL)state
-{
-  [TerminalStyleStore.shared setStyleCursorBlink:state];
-}
-
-+ (void)setFontName:(NSString *)fontName
-{
-  [TerminalStyleStore.shared setStyleFontName:fontName];
-}
-
-+ (void)setThemeName:(NSString *)themeName
-{
-  [TerminalStyleStore.shared setStyleThemeName:themeName];
-}
-
-+ (void)setFontSize:(NSNumber *)fontSize
-{
-  [TerminalStyleStore.shared setStyleFontSize:fontSize];
-}
-
 + (void)saveGlobalSSHConfig
 {
   MoshGlobalSSHConfig *config = [[MoshGlobalSSHConfig alloc] initWithUser: defaults.defaultUser];

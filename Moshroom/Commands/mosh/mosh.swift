@@ -446,7 +446,7 @@ enum MoshError: Error, LocalizedError {
         }
         .flatMap { s -> AnyPublisher<DispatchData, Error> in
           // The SSH PTY will multiplex, so we only try to parse stdout in all cases.
-          s.read(max: 1024).eraseToAnyPublisher() //.zip(s.read_err(max: 1024)).eraseToAnyPublisher()
+          s.read(max: 1024).eraseToAnyPublisher()
         }
         .flatMap { data -> AnyPublisher<MoshServerParams, Error> in
           return Just(data)

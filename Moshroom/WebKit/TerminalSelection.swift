@@ -491,7 +491,7 @@ struct TerminalSelectionGeometry {
     _stopAutoScroll()
     _drag = .none
     // The last step's result decides: a drag that ended on nothing leaves nothing behind.
-    _call("term_selGeometry();") { [weak self] geo in
+    _call("term_selEndDrag();") { [weak self] geo in
       guard let self = self else { return }
       if geo?.state == TerminalSelectionGeometry.State.none {
         self._call("term_selClear('empty');")
@@ -651,7 +651,7 @@ struct TerminalSelectionGeometry {
       _loupe = nil
       _stopAutoScroll()
       _drag = .none
-      _settle(showPill: true)
+      _call("term_selEndDrag();") { [weak self] _ in self?._settle(showPill: true) }
     default:
       break
     }
@@ -838,7 +838,6 @@ final class TerminalSelectionPill: UIView {
   var onAction: ((Action) -> Void)?
 
   private let _stack = UIStackView()
-  private var _buttons: [(Action, UIButton)] = []
   private static let height: CGFloat = 38
 
   init() {
@@ -873,7 +872,6 @@ final class TerminalSelectionPill: UIView {
       button.preferredBehavioralStyle = .pad
       button.addAction(UIAction { [weak self] _ in self?.onAction?(action) }, for: .touchUpInside)
       _stack.addArrangedSubview(button)
-      _buttons.append((action, button))
     }
   }
 

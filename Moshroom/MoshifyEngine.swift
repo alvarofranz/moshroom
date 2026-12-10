@@ -493,7 +493,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
       // A corrupt file, a purged one, or a format this device cannot decode: evict it and skip on,
       // but never loop forever. The OSStatus goes to the log because "which codec" is exactly what
       // one needs to know here.
-      MoshLog.log("moshify", "player init failed (\((error as NSError).code)) for .\(url.pathExtension) — skipping")
+      MoshLog.log("moshify", "player init failed (\((error as NSError).code)) for .\(url.pathExtension), skipping")
       cache.remove(track)
       // The window was built around the track BEFORE this one, so it may well start with this
       // very file: take it out, or advance lands on it again and fetches it once more.

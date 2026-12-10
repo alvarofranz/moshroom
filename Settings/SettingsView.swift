@@ -143,7 +143,8 @@ struct SettingsView: View {
 
       Section {
         Toggle(isOn: $_requireBiometric) {
-          Label("Require Face ID / passcode", systemImage: "faceid")
+          Label(MoshAppLock.unlockMethod.icon == "lock" ? "Require password" : "Require \(MoshAppLock.unlockMethod.name) / passcode",
+                systemImage: MoshAppLock.unlockMethod.icon)
         }
         .onChange(of: _requireBiometric) { on in
           // A lock this device cannot open (no passcode set) would shut the user out of the app.
@@ -158,7 +159,9 @@ struct SettingsView: View {
       } header: {
         Text("Security")
       } footer: {
-        Text("Ask for Face ID or your passcode to open Moshroom, and hide its contents in the app switcher.")
+        Text(MoshAppLock.unlockMethod.icon == "lock"
+             ? "Ask for your password to open Moshroom, and hide its contents in the app switcher."
+             : "Ask for \(MoshAppLock.unlockMethod.name) or your passcode to open Moshroom, and hide its contents in the app switcher.")
       }
 
       Section {

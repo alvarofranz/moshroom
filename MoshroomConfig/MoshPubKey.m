@@ -265,10 +265,6 @@ static BOOL __kc_set(UICKeyChainStore *keychain, NSString *value, NSString *key)
   [NSKeyedUnarchiver setClass:self forClassName:@"PKCard"];
 }
 
-+ (const NSString *)keychainService {
-  return __keychainService();
-}
-
 + (instancetype)withID:(NSString *)ID
 {
   // Find the ID and return it.

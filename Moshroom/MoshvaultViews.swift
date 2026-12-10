@@ -350,6 +350,9 @@ struct MoshSheetHeader<Trailing: View>: View {
       Text(title)
         .font(.system(size: 17, weight: .semibold))
         .foregroundColor(.primary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .padding(.horizontal, 84)      // clear of the chips on either side at phone width
       HStack {
         Button(action: onClose) { MoshNavGlyph(systemName: "xmark") }
           .buttonStyle(.plain)

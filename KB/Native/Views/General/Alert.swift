@@ -36,7 +36,7 @@ struct AlertModifier: ViewModifier {
       Alert(
         title: Text("Error"),
         message: Text(errorMessage),
-        dismissButton: .default(Text("Ok"))
+        dismissButton: .default(Text("OK"))
       )
     }
   }

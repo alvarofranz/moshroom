@@ -323,7 +323,7 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
 
   func showAlert(msg: String) {
     let ctrl = UIAlertController(title: "Error", message: msg, preferredStyle: .alert)
-    ctrl.addAction(UIAlertAction(title: "Ok", style: .default))
+    ctrl.addAction(UIAlertAction(title: "OK", style: .default))
     self.present(ctrl, animated: true)
   }
 }

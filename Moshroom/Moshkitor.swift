@@ -780,6 +780,7 @@ final class MoshkitorComposer: UIViewController, UITextViewDelegate {
     let cancel = moshButton()
     cancel.translatesAutoresizingMaskIntoConstraints = false
     cancel.setMoshIcon("xmark.circle.fill", pointSize: 22, color: .tertiaryLabel)
+    cancel.accessibilityLabel = "Cancel upload"
     cancel.addTarget(self, action: #selector(_cancelUpload), for: .touchUpInside)
 
     card.addSubview(spinner)
@@ -1265,8 +1266,8 @@ final class MoshkitorSnipsPicker: UITableViewController {
   override func viewDidLoad() {
     super.viewDidLoad()
     title = "Snips"
-    navigationItem.leftBarButtonItem = moshNavChipBarItem(icon: "xmark", target: self, action: #selector(close))
-    navigationItem.rightBarButtonItem = moshNavChipBarItem(icon: "plus", target: self, action: #selector(newSnip))
+    navigationItem.leftBarButtonItem = moshNavChipBarItem(icon: "xmark", label: "Close", target: self, action: #selector(close))
+    navigationItem.rightBarButtonItem = moshNavChipBarItem(icon: "plus", label: "New snip", target: self, action: #selector(newSnip))
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")
     _reloadFromDisk()
   }
@@ -1356,20 +1357,40 @@ final class MoshkitorSnipsPicker: UITableViewController {
     let edit = UIContextualAction(style: .normal, title: "Edit") { [weak self] _, _, done in
       self?._editSnip(url); done(true)
     }
-    edit.backgroundColor = .moshroomTint
+    edit.backgroundColor = .systemGray
 
     let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in
-      let alert = UIAlertController(title: "Delete snip?", message: url.deletingPathExtension().lastPathComponent, preferredStyle: .alert)
-      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done(false) })
-      alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in
-        try? FileManager.default.removeItem(at: url)
-        self?._reloadFromDisk()
-        done(true)
-      })
-      self?.present(alert, animated: true)
+      self?._confirmDelete(url, done: done)
     }
+    delete.backgroundColor = .moshroomTint
 
     return UISwipeActionsConfiguration(actions: [delete, edit])
+  }
+
+  // The same two actions for a pointer: a mouse cannot reveal swipe actions on the Mac.
+  override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                          point: CGPoint) -> UIContextMenuConfiguration? {
+    guard case .snip(_, let url) = rows[indexPath.row] else { return nil }
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+      UIMenu(children: [
+        UIAction(title: "Edit", image: UIImage(systemName: "pencil")) { _ in self?._editSnip(url) },
+        UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+          self?._confirmDelete(url, done: { _ in })
+        },
+      ])
+    }
+  }
+
+  private func _confirmDelete(_ url: URL, done: @escaping (Bool) -> Void) {
+    let prompt = MoshDeletePrompt(name: url.deletingPathExtension().lastPathComponent, what: "this snip") {}
+    let alert = UIAlertController(title: prompt.title, message: prompt.message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done(false) })
+    alert.addAction(UIAlertAction(title: prompt.confirmTitle, style: .destructive) { [weak self] _ in
+      try? FileManager.default.removeItem(at: url)
+      self?._reloadFromDisk()
+      done(true)
+    })
+    present(alert, animated: true)
   }
 }
 

@@ -59,11 +59,7 @@ typedef NS_ENUM(NSInteger, MoshLayoutMode) {
 
 + (void)loadDefaults NS_SWIFT_NAME(loadDefaults());
 + (BOOL)saveDefaults NS_SWIFT_NAME(save());
-+ (void)setCursorBlink:(BOOL)state;
 + (void)setDisableCustomKeyboards:(BOOL)state;
-+ (void)setFontName:(NSString *)fontName;
-+ (void)setThemeName:(NSString *)themeName;
-+ (void)setFontSize:(NSNumber *)fontSize;
 + (void)setPlaySoundOnBell:(BOOL)state;
 + (void)setNotificationOnBellUnfocused:(BOOL)state;
 + (void)setHapticFeedbackOnBellOff:(BOOL)state;

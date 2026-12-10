@@ -199,7 +199,7 @@ enum Moshsync {
     }
 
     if report.changedAnything || report.failed > 0 || report.divergent > 0 {
-      MoshLog.log("sync", "keychain migration — \(report.summary)")
+      MoshLog.log("sync", "keychain migration: \(report.summary)")
       DispatchQueue.main.async {
         NotificationCenter.default.post(name: HostsCloudMirror.syncStateNotification, object: nil)
       }

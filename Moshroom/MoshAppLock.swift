@@ -49,6 +49,18 @@ import LocalAuthentication
     LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
   }
 
+  /// What this device unlocks with, for the Settings copy: (name, SF Symbol). A Mac or an iPad with
+  /// a fingerprint reader must not be told about Face ID.
+  static var unlockMethod: (name: String, icon: String) {
+    let context = LAContext()
+    _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    switch context.biometryType {
+    case .faceID: return ("Face ID", "faceid")
+    case .touchID: return ("Touch ID", "touchid")
+    default: return ("your password", "lock")
+    }
+  }
+
   @objc func install() {
     let nc = NotificationCenter.default
     nc.addObserver(self, selector: #selector(_willResignActive), name: UIApplication.willResignActiveNotification, object: nil)

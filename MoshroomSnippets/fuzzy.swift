@@ -78,18 +78,6 @@ public struct Matrix<A> {
         Matrix<B>(width: width, height: height, array: array.map(transform))
     }
 
-    mutating func insert(row: Array<A>, at rowIdx: Int) {
-        assert(row.count == width)
-        assert(rowIdx <= height)
-        array.insert(contentsOf: row, at: rowIdx * width)
-        height += 1
-    }
-
-    func inserting(row: Array<A>, at rowIdx: Int) -> Matrix<A> {
-        var copy = self
-        copy.insert(row: row, at: rowIdx)
-        return copy
-    }
 }
 
 extension Matrix where A == Int? {

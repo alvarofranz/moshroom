@@ -337,8 +337,9 @@ extension UIButton {
 /// The white chip as a UIKit bar button — the UIKit twin of MoshNavGlyph, so UIKit nav bars
 /// (Moshtabs, Moshxplore, the Snips gallery, the Settings root) carry the exact same white-chip
 /// buttons as the SwiftUI screens. Flat like MoshNavGlyph: nav-bar chips carry no shadow.
-func moshNavChipBarItem(icon: String, target: Any?, action: Selector) -> UIBarButtonItem {
+func moshNavChipBarItem(icon: String, label: String, target: Any?, action: Selector) -> UIBarButtonItem {
   let b = moshkeyRoundButton(diameter: 34)
+  b.accessibilityLabel = label
   b.layer.shadowOpacity = 0
   b.setMoshIcon(icon, pointSize: 15, weight: .semibold)
   b.addTarget(target, action: action, for: .touchUpInside)

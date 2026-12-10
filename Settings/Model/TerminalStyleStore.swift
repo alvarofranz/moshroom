@@ -166,21 +166,6 @@ private struct StoreData: Codable {
   @objc var bridgedEnableBold: UInt { UInt(selectedStyle.boldMode.rawValue) }
   @objc var bridgedBoldAsBright: Bool { selectedStyle.boldAsBright }
 
-  @objc func setStyleThemeName(_ name: String) { updateSelectedStyle { $0.themeName = name } }
-  @objc func setStyleFontName(_ name: String)  { updateSelectedStyle { $0.fontName = name } }
-  @objc func setStyleFontSize(_ size: NSNumber) { updateSelectedStyle { $0.fontSize = CGFloat(size.intValue) } }
-  @objc func setStyleCursorBlink(_ value: Bool) { updateSelectedStyle { $0.cursorBlink = value } }
-
-  private func updateSelectedStyle(_ mutate: (inout TerminalStyle) -> Void) {
-    guard selectedStyleID != nil,
-          var style = styles.first(where: { $0.id == selectedStyleID }) else {
-      NSLog("[TerminalStyleStore] Warning: setter called with no user style selected, ignored.")
-      return
-    }
-    mutate(&style)
-    updateStyle(style)
-  }
-
   // MARK: - Helpers
 
   private func uniqueName(for name: String) -> String {

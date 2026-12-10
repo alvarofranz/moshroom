@@ -49,10 +49,6 @@ public struct OutputStream: TextOutputStream {
     Darwin.write(fd, string, string.utf8.count)
   }
   
-  public func flush() {
-    Darwin.fflush(file)
-  }
-  
   static var stdout: OutputStream { .init(file: Darwin.stdout) }
   static var stderr: OutputStream { .init(file: Darwin.stderr) }
 }

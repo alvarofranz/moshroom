@@ -109,7 +109,7 @@ public class Stream : Reader, Writer, WriterTo {
             break
           }
           // Tell the channel there will be no more writing
-          // We repeat what sendEOF does, but do not want to have another
+          // Send the EOF here directly: we do not want to have another
           // flow.
           self.log.message("Stdin complete. Sending EOF", SSH_LOG_INFO)
           let rc = ssh_channel_send_eof(self.channel)
@@ -152,11 +152,6 @@ public class Stream : Reader, Writer, WriterTo {
     return outstream.read(max: length)
   }
   
-  public func read_err(max length: Int) -> AnyPublisher<DispatchData, Error> {
-    let errstream = OutStream(self, isStderr: true)
-    return errstream.read(max: length)
-  }
-  
   public func write(_ buf: DispatchData, max length: Int) -> AnyPublisher<Int, Error> {
     let instream = InStream(self)
     return instream.write(buf, max: length)
@@ -165,20 +160,6 @@ public class Stream : Reader, Writer, WriterTo {
   public func writeTo(_ w: Writer) -> AnyPublisher<Int, Error> {
     let outstream = OutStream(self)
     return outstream.writeTo(w)
-  }
-  
-  public func sendEOF() -> AnyPublisher<Void, Error> {
-    return AnyPublisher
-      .just(channel)
-      .tryChannel { chan in
-        let rc = ssh_channel_send_eof(self.channel)
-        if rc != SSH_OK {
-          throw SSHError(rc, forSession: self.client.session)
-        }
-        self.stdinCancellable?.cancel()
-      }
-      .subscribe(on: client.rloop)
-      .eraseToAnyPublisher()
   }
   
   /**

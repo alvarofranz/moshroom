@@ -69,6 +69,10 @@ hterm.openUrl = function(url) {
 //     over one pixel), so it is ONE shade whatever is underneath.
 //   - The text comes from the records: a wrapped row (hterm's overflow flag) joins the next with no
 //     newline, so a long command or URL copies as the one line it is.
+//   - A full-screen program scrolls its own view by repainting it. The selection follows its text
+//     by content there, keeps the rows that leave the view (they are still copied), and an end being
+//     dragged stays under the pointer while text scrolls past it: that is how a block taller than
+//     the screen is selected, by scrolling mid-drag or by holding the drag against an edge.
 //   - Native (TerminalSelection.swift) owns the gestures, the handles, the copy pill and the
 //     clipboard. It only ever sees web-view points and absolute rows: every call below returns the
 //     geometry object synchronously, and page-side changes (output rewriting the rows, a trim, a
@@ -89,6 +93,8 @@ var _mshPostQueued = false;
 var _mshLastPostKey = '';
 var _mshSelColor = 'rgba(255,82,90,0.45)';
 var _mshReanchorMinChars = 3;    // a re-anchor needs at least this much non-blank text to trust
+var _mshFollowMinChars = 6;      // and this much when only part of the selection is still on screen
+var _mshRemoteScrollAt = 0;      // when edge auto-scroll last asked the program to scroll (0 = answered)
 
 // -- Row shape (the only place that knows hterm's field names) --
 
@@ -428,6 +434,11 @@ function _mshNew(unit, gran, mode) {
     e: _mshPos(unit.eR, unit.eC),
     snap: null,
     snapDirty: true,
+    // Rows a full-screen program scrolled out of its own view while they were selected, above and
+    // below what is on screen now (see _mshFollow): {txt, o, full, offset, c0, c1} like the snapshot.
+    before: [],
+    after: [],
+    drag: null,          // {what: 'focus' | 'start' | 'end', x, y} while the user is dragging
   };
   return _mshSel;
 }
@@ -445,6 +456,21 @@ function _mshFocus(unit) {
     var c0 = Math.min(sel.anc.s.col, unit.sC), c1 = Math.max(sel.anc.s.col, unit.sC);
     sel.s = _mshPos(r0, c0);
     sel.e = _mshPos(r1, c1);
+  } else if (sel.before.length || sel.after.length) {
+    // An end whose rows were scrolled out of view is pinned to the edge they left through: the
+    // focus drives the other end and cannot cross the pinned one.
+    var pS = _mshIndexOf(sel.s), pE = _mshIndexOf(sel.e);
+    if (pS < 0 || pE < 0) {
+      return false;
+    }
+    if (sel.before.length && sel.after.length) {
+      return true;
+    }
+    if (sel.before.length) {
+      sel.e = _mshCmp(unit.eR, unit.eC, pS, sel.s.col) > 0 ? _mshPos(unit.eR, unit.eC) : _mshPos(pS, sel.s.col);
+    } else {
+      sel.s = _mshCmp(unit.sR, unit.sC, pE, sel.e.col) < 0 ? _mshPos(unit.sR, unit.sC) : _mshPos(pE, sel.e.col);
+    }
   } else if (_mshCmp(unit.sR, unit.sC, aS, sel.anc.s.col) < 0) {
     sel.s = _mshPos(unit.sR, unit.sC);
     sel.e = _mshPos(aE, sel.anc.e.col);
@@ -461,6 +487,9 @@ function _mshFocus(unit) {
 function _mshIsEmpty(sel) {
   if (!sel) {
     return true;
+  }
+  if (sel.before.length || sel.after.length) {
+    return false;
   }
   var sR = _mshIndexOf(sel.s), eR = _mshIndexOf(sel.e);
   if (sR < 0 || eR < 0) {
@@ -499,7 +528,8 @@ function _mshTakeSnapshot() {
     snap.push({rec: rec, txt: _mshCellsText(cells, range[0], range[1]), o: _mshRowWraps(rec),
       // Keep the row's context as it was selected, even if a TUI later rewrites it. The first
       // selected row often starts AFTER a border; that must not hide the common gutter.
-      full: _mshCellsText(cells, 0, Infinity), offset: _mshCellsText(cells, 0, range[0]).length});
+      full: _mshCellsText(cells, 0, Infinity), offset: _mshCellsText(cells, 0, range[0]).length,
+      c0: range[0], c1: range[1]});
   }
   sel.snap = snap;
 }
@@ -592,13 +622,13 @@ function _mshCommonGutter(rows, right) {
   return count >= 2 ? offsets : null;
 }
 
-// The selected rows as [{txt, o}]: live from the records, or the snapshot once the text is gone.
+// The selected rows as [{txt, o}]: live from the records, or the snapshot once the text is gone,
+// between the rows a program scrolled out of view above and below them.
 function _mshRowsForText(sel) {
-  if (sel.state === 'clip') {
-    return sel.snap || [];
+  if (sel.state !== 'clip') {
+    _mshSnapshotIfNeeded();
   }
-  _mshSnapshotIfNeeded();
-  return sel.snap || [];
+  return sel.before.concat(sel.snap || [], sel.after);
 }
 
 // -- Painting --
@@ -696,7 +726,7 @@ function _mshGeometry(extra) {
   }
   if (sel.state === 'clip') {
     out.state = 'clip';
-    out.rows = sel.snap ? sel.snap.length : 0;
+    out.rows = (sel.snap ? sel.snap.length : 0) + sel.before.length + sel.after.length;
     return out;
   }
   if (_mshIsEmpty(sel)) {
@@ -736,9 +766,16 @@ function _mshGeometry(extra) {
   out.state = 'active';
   out.mode = sel.mode;
   out.gran = sel.gran;
-  out.rows = eR - sR + 1;
+  out.rows = eR - sR + 1 + sel.before.length + sel.after.length;
   out.start = point(sR, sel.s.col);
   out.end = point(eR, sel.e.col);
+  // The true end is out of view when its rows were scrolled away: no handle there.
+  if (sel.before.length) {
+    out.start.visible = false;
+  }
+  if (sel.after.length) {
+    out.end.visible = false;
+  }
   out.bounds = bounds ? {x: bounds.x, y: bounds.y, w: bounds.x1 - bounds.x, h: bounds.y1 - bounds.y} : null;
   out.view = {x: v.left, y: v.top, w: v.width, h: v.height};
   out.cell = {w: g.cw, h: g.ch};
@@ -793,12 +830,12 @@ function _mshQueueValidate() {
 }
 
 // Once per frame after output: the selected rows still hold the text they held, in order? Rows that
-// only moved (scrolling, a trim, a scroll region) are found by record and nothing happens. A row that
-// was rewritten is looked for nearby by content (mosh and tmux repaint whole regions, moving text
-// with them); if it cannot be found the selection becomes a CLIP: the highlight goes, and Copy still
-// gives the text the user selected.
+// only moved (scrolling, a trim, a scroll region) are found by record and nothing happens. Rows that
+// were rewritten are looked for nearby by content (see _mshFollow); if they cannot be found the
+// selection becomes a CLIP: the highlight goes, and Copy still gives the text the user selected.
 function _mshValidate() {
   _mshValidateQueued = false;
+  _mshRemoteScrollAt = 0;
   var sel = _mshSel;
   if (!sel || sel.state !== 'active') {
     return;
@@ -814,6 +851,7 @@ function _mshValidate() {
   }
   var snap = sel.snap;
   var n = snap.length;
+  var was = sel.s.R;           // where the first selected row was before this output
   var sbLen = t.scrollbackRows_.length;
   var screenRows = t.screen_.rowsArray;
   var onScreen = new Map();
@@ -852,7 +890,10 @@ function _mshValidate() {
     _mshPaint();
     return;
   }
-  if (_mshReanchor(sel, first >= 0 ? first : _mshIndexOf(sel.s))) {
+  if (_mshFollow(sel, was)) {
+    _mshRejoin(sel);
+    _mshReapplyDrag();
+    _mshTakeSnapshot();
     _mshPaint();
     return;
   }
@@ -861,50 +902,157 @@ function _mshValidate() {
   _mshPostNow('clip');
 }
 
-function _mshReanchor(sel, near) {
+// The selected rows were rewritten: find where their text is now. mosh and tmux repaint whole
+// regions, and a full-screen program (an agent's transcript, a pager) scrolls its own view by
+// repainting it, so the text is usually still there, some rows up or down from where it was (`was` =
+// the first row's old place). The longest run of selected rows found in order within a screen of
+// that place wins; two equally good places are ambiguous and nothing is assumed.
+//
+// A run shorter than the selection means rows went missing at an end. Those that left in the
+// direction the text moved were scrolled out by the program: they are kept aside (`before`, `after`)
+// and still copied, which is what lets a selection grow past one screen while the user scrolls or
+// drags against an edge. Rows that changed in place are only let go in the middle of a drag (the
+// pointer re-selects up to itself right after), and never next to rows kept aside: the copied text
+// would have a hole in it.
+function _mshFollow(sel, was) {
   var snap = sel.snap;
   var n = snap.length;
-  var g = t.scrollPort_;
-  var span = g.visibleRowCount;
-  if (n > span * 2) {
+  var span = t.scrollPort_.visibleRowCount;
+  if (!(was >= 0) || n > span * 2) {
     return false;
-  }
-  var chars = 0;
-  for (var i = 0; i < n; i++) {
-    chars += snap[i].txt.replace(/\s+/g, '').length;
-  }
-  if (chars < _mshReanchorMinChars) {
-    return false;
-  }
-  if (!(near >= 0)) {
-    near = Math.max(0, _mshRowCount() - span);
   }
   var count = _mshRowCount();
-  var lo = Math.max(0, near - span), hi = Math.min(count - n, near + span);
-  var found = -1;
-  for (var k = lo; k <= hi; k++) {
-    var match = true;
-    for (i = 0; i < n && match; i++) {
-      var range = _mshRowRange(sel, i, n);
-      match = _mshCellsText(_mshCells(t.getRowNode(k + i)), range[0], range[1]) === snap[i].txt;
+  var cols = t.screenSize.width;
+  var full = {};
+  var same = function(i, r) {
+    if (r < 0 || r >= count) {
+      return false;
     }
-    if (match) {
-      if (found >= 0) {
-        return false;        // ambiguous: two places hold the same text
+    var row = snap[i];
+    if (row.c0 === 0 && row.c1 === Infinity) {
+      if (!(r in full)) {
+        full[r] = _mshCellsText(_mshCells(t.getRowNode(r)), 0, Infinity);
       }
-      found = k;
+      return full[r] === row.txt;
+    }
+    return _mshCellsText(_mshCells(t.getRowNode(r)), row.c0, row.c1) === row.txt;
+  };
+  var best = null, tie = false;
+  for (var k = was - span; k <= was + span; k++) {
+    for (var i = 0; i < n;) {
+      if (!same(i, i + k)) {
+        i++;
+        continue;
+      }
+      var a = i, chars = 0;
+      for (; i < n && same(i, i + k); i++) {
+        chars += snap[i].txt.replace(/\s+/g, '').length;
+      }
+      if (!best || chars > best.chars) {
+        best = {k: k, a: a, b: i, chars: chars};
+        tie = false;
+      } else if (chars === best.chars) {
+        tie = true;
+      }
     }
   }
-  if (found < 0) {
+  if (!best || tie) {
     return false;
   }
-  sel.s = _mshPos(found, sel.s.col);
-  sel.e = _mshPos(found + n - 1, sel.e.col);
-  sel.anc = {s: _mshPos(found, sel.s.col), e: _mshPos(found + n - 1, sel.e.col)};
-  for (i = 0; i < n; i++) {
-    snap[i].rec = t.getRowNode(found + i);
+  var head = best.a, tail = n - best.b;
+  var whole = !head && !tail;
+  if (best.chars < (whole ? _mshReanchorMinChars : _mshFollowMinChars)) {
+    return false;
   }
+  var d = best.k - was;
+  if (!whole && sel.mode !== 'linear') {
+    return false;
+  }
+  var keepHead = head > 0 && d < 0, keepTail = tail > 0 && d > 0;
+  if (head && !keepHead && (!sel.drag || sel.before.length)) {
+    return false;
+  }
+  if (tail && !keepTail && (!sel.drag || sel.after.length)) {
+    return false;
+  }
+  if (keepHead) {
+    sel.before = sel.before.concat(snap.slice(0, head));
+  }
+  if (keepTail) {
+    sel.after = snap.slice(best.b).concat(sel.after);
+  }
+  var sR = best.a + best.k, eR = best.b - 1 + best.k;
+  var s = _mshPos(sR, head ? 0 : sel.s.col);
+  var e = _mshPos(eR, tail ? cols : sel.e.col);
+  if (whole) {
+    // The anchor moved with its text; one that cannot be placed becomes the whole selection.
+    var aS = sel.anc.s.R + d, aE = sel.anc.e.R + d;
+    var inside = aS >= sR && aE <= eR && aS <= aE;
+    sel.anc = {s: inside ? _mshPos(aS, sel.anc.s.col) : _mshPos(sR, s.col),
+      e: inside ? _mshPos(aE, sel.anc.e.col) : _mshPos(eR, e.col)};
+  } else if (keepHead || (tail && !keepTail)) {
+    sel.anc = {s: _mshPos(sR, s.col), e: _mshPos(sR, s.col)};
+  } else {
+    sel.anc = {s: _mshPos(eR, e.col), e: _mshPos(eR, e.col)};
+  }
+  sel.s = s;
+  sel.e = e;
+  sel.snapDirty = true;
   return true;
+}
+
+// Rows kept aside come back into the selection when the program scrolls them back into view, right
+// next to the end they left through.
+function _mshRejoin(sel) {
+  var cols = t.screenSize.width;
+  var sR = _mshIndexOf(sel.s), eR = _mshIndexOf(sel.e);
+  if (sR < 0 || eR < 0) {
+    return;
+  }
+  while (sel.before.length && sR > 0 && sel.s.col === 0) {
+    var row = sel.before[sel.before.length - 1];
+    if (_mshCellsText(_mshCells(_mshRowAt(sR - 1)), row.c0, row.c1) !== row.txt) {
+      break;
+    }
+    sel.before.pop();
+    sel.s = _mshPos(--sR, row.c0);
+    sel.snapDirty = true;
+  }
+  while (sel.after.length && eR < _mshRowCount() - 1 && sel.e.col >= cols) {
+    row = sel.after[0];
+    if (_mshCellsText(_mshCells(_mshRowAt(eR + 1)), row.c0, row.c1) !== row.txt) {
+      break;
+    }
+    sel.after.shift();
+    sel.e = _mshPos(++eR, Math.min(row.c1, cols));
+    sel.snapDirty = true;
+  }
+}
+
+// The text moved under a pointer that is still down (the user scrolled mid-drag, or the program
+// answered an edge auto-scroll): the dragged end goes back under the pointer, so the selection grows
+// over what scrolled in instead of riding away with the text.
+function _mshReapplyDrag() {
+  var sel = _mshSel;
+  if (!sel || sel.state !== 'active' || !sel.drag) {
+    return;
+  }
+  var g = _mshGeom();
+  var drag = sel.drag;
+  var y = Math.max(g.view.top + 1, Math.min(drag.y, g.view.bottom - 1));
+  if (drag.what === 'focus') {
+    _mshFocus(_mshUnitAt(drag.x, y, sel.mode === 'rect' ? 'char' : sel.gran, g));
+  } else {
+    _mshMoveHandle(drag.what, drag.x, y, true);
+  }
+}
+
+// Output not checked yet must be accounted for before the user's next step is applied on top of it,
+// or the step would be taken as describing rows it never saw.
+function _mshSettle() {
+  if (_mshValidateQueued && _mshSel && !_mshSel.snapDirty) {
+    _mshValidate();
+  }
 }
 
 // Called around every interpret: the snapshot must describe the rows BEFORE output touches them.
@@ -974,12 +1122,23 @@ function term_selBegin(x, y, opts) {
 }
 
 function term_selExtendTo(x, y) {
+  _mshSettle();
   if (!_mshReady() || !_mshSel || _mshSel.state !== 'active') {
     return _mshGeometry();
   }
   var g = _mshGeom();
+  _mshSel.drag = {what: 'focus', x: x, y: y};
   if (_mshFocus(_mshUnitAt(x, y, _mshSel.mode === 'rect' ? 'char' : _mshSel.gran, g))) {
     _mshPaint();
+  }
+  return _mshGeometry();
+}
+
+// The drag is over (the finger or the button is up).
+function term_selEndDrag() {
+  _mshSettle();
+  if (_mshSel) {
+    _mshSel.drag = null;
   }
   return _mshGeometry();
 }
@@ -987,14 +1146,29 @@ function term_selExtendTo(x, y) {
 // A handle moved one endpoint. If it crosses the other the two swap, and the result says so
 // (`swapped`), so native can keep dragging the right handle.
 function term_selMoveHandle(which, x, y) {
+  _mshSettle();
   if (!_mshReady() || !_mshSel || _mshSel.state !== 'active') {
     return _mshGeometry();
   }
+  var swapped = _mshMoveHandle(which, x, y, false);
+  var other = which === 'start' ? 'end' : 'start';
+  _mshSel.drag = {what: swapped ? other : which, x: x, y: y};
+  _mshPaint();
+  return _mshGeometry({swapped: swapped});
+}
+
+// Returns whether the two ends swapped. An end pinned by rows scrolled out of view does not move,
+// and the other end cannot cross it; `noSwap` refuses a crossing altogether.
+function _mshMoveHandle(which, x, y, noSwap) {
   var sel = _mshSel;
   var g = _mshGeom();
   var R = _mshRowAtY(y, g);
   var col = _mshBoundaryAt(x, R, g);
   var sR = _mshIndexOf(sel.s), eR = _mshIndexOf(sel.e);
+  if (sR < 0 || eR < 0 || (which === 'start' ? sel.before.length : sel.after.length)) {
+    return false;
+  }
+  var pinned = sel.before.length || sel.after.length || noSwap;
   var swapped = false;
   if (sel.mode === 'rect') {
     if (which === 'start') {
@@ -1008,6 +1182,9 @@ function term_selMoveHandle(which, x, y) {
     }
   } else if (which === 'start') {
     if (_mshCmp(R, col, eR, sel.e.col) >= 0) {
+      if (pinned) {
+        return false;
+      }
       sel.s = _mshPos(eR, sel.e.col);
       sel.e = _mshPos(R, col);
       swapped = true;
@@ -1016,6 +1193,9 @@ function term_selMoveHandle(which, x, y) {
     }
   } else {
     if (_mshCmp(R, col, sR, sel.s.col) <= 0) {
+      if (pinned) {
+        return false;
+      }
       sel.e = _mshPos(sR, sel.s.col);
       sel.s = _mshPos(R, col);
       swapped = true;
@@ -1026,13 +1206,15 @@ function term_selMoveHandle(which, x, y) {
   sel.gran = 'char';
   sel.anc = {s: _mshPos(_mshIndexOf(sel.s), sel.s.col), e: _mshPos(_mshIndexOf(sel.e), sel.e.col)};
   sel.snapDirty = true;
-  _mshPaint();
-  return _mshGeometry({swapped: swapped});
+  return swapped;
 }
 
-// Auto-scroll while a drag or a handle sits at the top or bottom edge: scroll the LOCAL buffer by
-// `rows` (negative = up; this never sends anything to the remote), then re-apply the drag at the
-// point. `what` is 'focus' (a drag), or 'start' / 'end' (a handle).
+// Auto-scroll while a drag or a handle sits at the top or bottom edge: scroll the local buffer by
+// `rows` (negative = up), then re-apply the drag at the point. `what` is 'focus' (a drag), or 'start'
+// / 'end' (a handle). When there is nothing local to move and a program that asked for the mouse
+// owns the scroll, it gets one wheel report instead, like a wheel over the middle of its view: its
+// repaint is followed by _mshFollow, which keeps the rows it pushes out and puts the dragged end back
+// under the pointer. One report at a time: the next waits for that repaint (or a quarter second).
 function term_selAutoScroll(rows, x, y, what) {
   if (!_mshReady()) {
     return _mshGeometry();
@@ -1043,6 +1225,14 @@ function term_selAutoScroll(rows, x, y, what) {
   var next = Math.max(0, Math.min(top + (rows | 0), max));
   if (next !== top) {
     sp.scrollRowToTop(next);
+  } else if ((rows | 0) !== 0 && _mshSel && _mshSel.state === 'active' && _moshroomMouseReportOn() &&
+             Date.now() - _mshRemoteScrollAt > 250) {
+    _mshRemoteScrollAt = Date.now();
+    var v = sp.screen_.getBoundingClientRect();
+    var down = rows > 0;
+    term_reportWheelEvent('wheel', v.left + v.width * 0.5, v.top + v.height * 0.5, 0,
+      (down ? 1 : -1) * sp.characterSize.height, 1, 'none');
+    return _mshGeometry();
   }
   if (!_mshSel || _mshSel.state !== 'active') {
     return _mshGeometry();
@@ -1737,8 +1927,10 @@ hterm.ScrollPort.prototype.onScroll_ = function(e) {
   } else {
     _moshroomApplySubRowOffset(this);
   }
-  // Our scroll produces no DOM scroll event: the selection highlight follows the rows from here.
+  // Our scroll produces no DOM scroll event: the selection highlight follows the rows from here,
+  // and an end being dragged stays under the pointer while the text scrolls past it.
   if (_mshSel) {
+    _mshReapplyDrag();
     _mshPaint();
   }
 };

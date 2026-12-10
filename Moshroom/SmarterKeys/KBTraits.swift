@@ -111,9 +111,6 @@ struct KBTraits: OptionSet, Hashable, Codable {
     .suggestionsOn, .hkb, .floatingCursorOn
   ]
   
-  static var defaultSuggestionsOnly: Self {
-    .default + .suggestionsOn - .suggestionsOff
-  }
 }
 
 extension KBTraits {
@@ -147,24 +144,9 @@ extension KBTraits {
     set { toggle(newValue, on: .landscape, off: .portrait) }
   }
   
-  var isFloatingCursor: Bool {
-    get { contains(.floatingCursorOn) }
-    set { toggle(newValue, on: .floatingCursorOn, off: .floatingCursorOff) }
-  }
-  
   var hasSelection: Bool {
     get { contains(.selectionOn) }
     set { toggle(newValue, on: .selectionOn, off: .selectionOff) }
-  }
-  
-  var hasClipboard: Bool {
-    get { contains(.clipboardOn) }
-    set { toggle(newValue, on: .clipboardOn, off: .clipboardOff) }
-  }
-  
-  var hasSuggestions: Bool {
-    get { contains(.suggestionsOn) }
-    set { toggle(newValue, on: .suggestionsOn, off: .suggestionsOff) }
   }
   
   var isIME: Bool {
