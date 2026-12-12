@@ -181,7 +181,8 @@ Keyboard checks create and close their own local tab and restore the previous ty
 The extra setup tests run only in an empty iOS Simulator build with the test bundle ID
 `com.example.moshroom.finalreview.uitests`. They cover Alias autofocus, port validation,
 keyboard navigation, the new-key editor, Settings search and the empty Files, Music and Vault
-screens. They leave the host form unsaved and stop before creating a key. The distributed SSH
+screens. They also check that the Composer keeps focus and unsent drafts across Snips and an
+app switch. They leave the host form unsaved and stop before creating a key. The distributed SSH
 frameworks require device or Catalyst builds unless you supply simulator-compatible libraries.
 
 `testStoreScreenshots` captures six scenes using the actual UI with sample data. Its development

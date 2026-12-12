@@ -42,12 +42,14 @@ private struct Field: View {
   let keyboard: UIKeyboardType
   let autofocus: Bool
   let password: Bool
+  let error: (hint: String, message: String)?
   @State private var revealPassword = false
   @Environment(\.dynamicTypeSize) private var size
 
   init(_ label: String, _ value: Binding<String>, next: String?, placeholder: String,
        id: String? = nil, kbType: UIKeyboardType = .default,
-       autofocus: Bool = false, password: Bool = false) {
+       autofocus: Bool = false, password: Bool = false,
+       error: (hint: String, message: String)? = nil) {
     self.label = label
     self._value = value
     self.next = next
@@ -56,6 +58,7 @@ private struct Field: View {
     self.keyboard = kbType
     self.autofocus = autofocus
     self.password = password
+    self.error = error
   }
 
   var body: some View {
@@ -63,7 +66,17 @@ private struct Field: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
       : AnyLayout(HStackLayout())
     layout {
-      FormLabel(text: label).accessibilityHidden(true)
+      // Keep the hint beside the input. The number pad's floating Next button can cover the row below.
+      VStack(alignment: .leading, spacing: 2) {
+        FormLabel(text: label).accessibilityHidden(true)
+        if let error {
+          Text("\(Image(systemName: "exclamationmark.triangle")) \(error.hint)")
+            .font(.caption.weight(.medium))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(error.message)
+            .accessibilityIdentifier("field.\(id).error")
+        }
+      }
       HStack {
         FixedTextField(
           placeholder, text: $value, id: id, label: label, nextId: next,
@@ -336,14 +349,8 @@ struct HostView: View {
               autofocus: _host == nil && _duplicatedHost == nil)
         Field("Description", $_hostDescription, next: "Address", placeholder: "Optional one-liner")
         Field("Address", $_hostName, next: "Port", placeholder: "Host name or IP. Required", kbType: .URL)
-        Field("Port", $_port, next: "User", placeholder: "22", kbType: .numberPad)
-        if let message = portError {
-          Label(message, systemImage: "exclamationmark.triangle")
-            .font(.footnote)
-            .foregroundStyle(.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("host.port-error")
-        }
+        Field("Port", $_port, next: "User", placeholder: "22", kbType: .numberPad,
+              error: portError.map { ("1–65535", $0) })
         Field("User", $_user, next: "Password", placeholder: "SSH username")
       }
 

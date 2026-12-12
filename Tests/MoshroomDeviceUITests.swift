@@ -36,7 +36,7 @@ final class MoshroomDeviceUITests: XCTestCase {
                    "Let the app save its sessions before the test relaunches it")
   }
 
-  func testSoftwareKeyboardOnLocalTab() throws {
+  private func openLocalTab(typingMode: String) throws {
     app.launchArguments = ["-moshroom-welcome-tour", "-moshroom-tour-no-hosts"]
     app.launch()
     XCUIDevice.shared.orientation = .portrait
@@ -48,7 +48,9 @@ final class MoshroomDeviceUITests: XCTestCase {
     originalMode = try XCTUnwrap(choices.buttons.allElementsBoundByIndex.first {
       ($0.value as? String) == "1" || $0.isSelected
     }?.label, "Save the existing mode before changing it")
-    choices.buttons["Direct"].tap()
+    let mode = choices.buttons[typingMode]
+    mode.tap()
+    XCTAssertTrue(mode.isSelected || (mode.value as? String) == "1")
     try tap("tour.skip")
     try tap("navigation.tabs")
     let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "tabs.select."))
@@ -60,7 +62,10 @@ final class MoshroomDeviceUITests: XCTestCase {
     XCTAssertEqual(created.count, 1, "Input must target exactly one newly created local shell")
     localTab = try XCTUnwrap(created.first)
     try tap(try XCTUnwrap(localTab))
+  }
 
+  func testSoftwareKeyboardOnLocalTab() throws {
+    try openLocalTab(typingMode: "Direct")
     // The composer is reachable even on Quick Connect. Running local help dismisses that card
     // before any coordinate tap, so a terminal tap can never select one of the user's hosts.
     try tap("terminal.compose")
@@ -158,6 +163,39 @@ final class MoshroomDeviceUITests: XCTestCase {
     add(image)
   }
 
+  func testAutomaticAndDraft() throws {
+    try XCTSkipUnless(Bundle(for: type(of: self)).bundleIdentifier == "com.example.moshroom.finalreview.uitests")
+    try openLocalTab(typingMode: "Automatic")
+    try tap("terminal.compose")
+    let composer = app.textViews["composer.input"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    app.typeText("Review 42")
+    XCTAssertEqual(composer.value as? String, "Review 42")
+    try tap("composer.snips")
+    XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 6))
+    capture("snips")
+    try tap("Close")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    XCTAssertEqual(composer.value as? String, "Review 42")
+    app.typeText(" ok")
+    XCTAssertEqual(composer.value as? String, "Review 42 ok")
+    capture("snips-return")
+    backgroundApplication()
+    app.activate()
+    XCTAssertTrue(composer.waitForExistence(timeout: 8))
+    XCTAssertEqual(composer.value as? String, "Review 42 ok")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    app.typeText("!")
+    XCTAssertEqual(composer.value as? String, "Review 42 ok!")
+    capture("draft-return")
+    try tap("composer.close")
+    try tap("terminal.compose")
+    XCTAssertTrue(composer.waitForExistence(timeout: 6))
+    XCTAssertEqual(composer.value as? String, "Review 42 ok!")
+    try tap("composer.close")
+  }
+
   func testFirstHostKeyboard() throws {
     try launchEmptyInstallation(skipTour: false)
     try tap("tour.add-host")
@@ -174,7 +212,17 @@ final class MoshroomDeviceUITests: XCTestCase {
       XCTAssertEqual(app.textFields["field." + field].value as? String, value)
     }
     XCTAssertFalse(app.buttons["Save"].isEnabled, "Out-of-range SSH port")
+    let warning = app.descendants(matching: .any).matching(identifier: "field.Port.error").firstMatch
+    XCTAssertTrue(warning.waitForExistence(timeout: 4))
+    let next = app.buttons["field.next"]
+    XCTAssertTrue(next.waitForExistence(timeout: 4))
+    XCTAssertLessThanOrEqual(warning.frame.maxY, next.frame.minY,
+                             "The number pad toolbar must leave the port range visible")
     capture("host-port")
+    app.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertEqual(app.textFields["field.Port"].value as? String, "9999")
+    XCTAssertFalse(warning.exists)
+    XCTAssertTrue(app.buttons["Save"].isEnabled)
     try tap("field.next")
     app.typeText("review")
     XCTAssertEqual(app.textFields["field.User"].value as? String, "review")
