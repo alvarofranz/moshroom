@@ -24,6 +24,18 @@
 
 import SwiftUI
 
+// Only virtualized forms supply a request. Each editor owns its own binding.
+private struct PendingFormField: EnvironmentKey {
+  static let defaultValue: Binding<String?>? = nil
+}
+
+extension EnvironmentValues {
+  var pendingFormField: Binding<String?>? {
+    get { self[PendingFormField.self] }
+    set { self[PendingFormField.self] = newValue }
+  }
+}
+
 /// Native form entry. Focus stays within the list that owns the field, including
 /// when two windows or a sheet and its parent use the same field identifiers.
 struct FixedTextField: UIViewRepresentable {
@@ -39,6 +51,7 @@ struct FixedTextField: UIViewRepresentable {
   private let autocorrectionType: UITextAutocorrectionType
   private let autocapitalizationType: UITextAutocapitalizationType
   private let autofocus: Bool
+  @Environment(\.pendingFormField) private var pendingFormField
   @State private var requestedFocus = false
 
   init(
@@ -85,6 +98,7 @@ struct FixedTextField: UIViewRepresentable {
     input.returnKeyType = returnKeyType
     if input.isSecureTextEntry != secureTextEntry { input.isSecureTextEntry = secureTextEntry }
     if input.markedTextRange == nil, input.text != text { input.text = text }
+    view.applyPendingFocus()
   }
 
   final class ViewWrapper: UIView, UITextFieldDelegate {
@@ -126,8 +140,19 @@ struct FixedTextField: UIViewRepresentable {
       input.frame = bounds
     }
 
+    fileprivate func applyPendingFocus() {
+      guard window != nil, field.pendingFormField?.wrappedValue == field.id else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.window?.isKeyWindow == true, self.input.isEnabled,
+              let pending = self.field.pendingFormField, pending.wrappedValue == self.field.id else { return }
+        pending.wrappedValue = nil
+        self.input.becomeFirstResponder()
+      }
+    }
+
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      applyPendingFocus()
       guard window != nil, field.autofocus, !field.requestedFocus else { return }
       DispatchQueue.main.async { [weak self] in
         guard let self, self.window != nil, !self.field.requestedFocus else { return }
@@ -136,6 +161,13 @@ struct FixedTextField: UIViewRepresentable {
         if let current = UIResponder.moshroomCurrentFirst as? UIView, current.window === self.window,
            current is UITextInput, !(current is MoshroomDirectInput) { return }
         self.input.becomeFirstResponder()
+      }
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+      // A manual tap takes precedence over any queued navigation.
+      if let pending = field.pendingFormField, pending.wrappedValue != nil {
+        pending.wrappedValue = nil
       }
     }
 
@@ -162,6 +194,11 @@ struct FixedTextField: UIViewRepresentable {
       guard input.isFirstResponder, input.markedTextRange == nil else { return }
       if let id = field.nextId, let list = enclosingList,
          let next = findField(id, in: list), next.input.becomeFirstResponder() { return }
+      // A List may not yet have created a field beyond the visible rows.
+      if let id = field.nextId, let pending = field.pendingFormField {
+        pending.wrappedValue = id
+        return
+      }
       input.resignFirstResponder()
       field.onReturn?()
     }

@@ -99,6 +99,7 @@ private struct Field: View {
       }
     }
     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    .id(id)
   }
 }
 
@@ -224,6 +225,7 @@ struct FieldTextArea: View {
 struct HostView: View {
   @EnvironmentObject private var _nav: Nav
 
+  @State private var _pendingFocus: String?
   @State private var _host: MoshHosts?
   private var _duplicatedHost: MoshHosts? = nil
   @State private var _alias: String = ""
@@ -334,6 +336,16 @@ struct HostView: View {
   }
 
   var body: some View {
+    ScrollViewReader { reader in
+      hostForm
+        .environment(\.pendingFormField, $_pendingFocus)
+        .onChange(of: _pendingFocus) { _, target in
+          if let target { reader.scrollTo(target, anchor: .center) }
+        }
+    }
+  }
+
+  private var hostForm: some View {
     List {
       Section {
         HostEditorHeader(alias: _cleanAlias, summary: _summary, isNew: _host == nil)

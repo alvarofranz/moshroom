@@ -227,8 +227,24 @@ final class MoshroomDeviceUITests: XCTestCase {
     app.typeText("review")
     XCTAssertEqual(app.textFields["field.User"].value as? String, "review")
     app.typeText("\n")
-    XCTAssertTrue(app.secureTextFields["field.Password"].waitForExistence(timeout: 5))
+    let password = app.secureTextFields["field.Password"]
+    XCTAssertTrue(password.waitForExistence(timeout: 5))
+    let empty = password.value as? String
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    app.typeText("q")
+    XCTAssertNotEqual(password.value as? String, empty, "Return must focus Password")
     capture("host-password")
+    app.typeText("\n")
+    // The Projects section puts the Mosh fields beyond the currently realized List rows.
+    for field in ["tmuxSession", "moshServer", "moshPort", "moshCommand", "commandOnConnect", "ProxyCmd", "ProxyJump"] {
+      let input = app.textFields["field." + field]
+      XCTAssertTrue(input.waitForExistence(timeout: 5), "Next must reveal \(field)")
+      let example = field == "moshPort" ? "52345" : "demo"
+      app.typeText(example)
+      XCTAssertEqual(input.value as? String, example)
+      capture("advanced-" + field)
+      if field != "ProxyJump" { app.typeText("\n") }
+    }
     try tap("Discard")
   }
 
