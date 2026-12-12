@@ -152,6 +152,7 @@ final class MoshQuickHostHeader: MoshQuickPressable, MoshQuickTarget {
   private let titleLabel = UILabel()
   private let descriptionLabel = UILabel()
   private let addressLabel = UILabel()
+  private let transport = UILabel()
   private let go = UIImageView()
   private static let pad: CGFloat = 14
   private static let glyphSide: CGFloat = 42
@@ -171,21 +172,27 @@ final class MoshQuickHostHeader: MoshQuickPressable, MoshQuickTarget {
 
     titleLabel.text = alias
     titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold), maximumPointSize: 28)
+    titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.textColor = .label
-    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.lineBreakMode = .byTruncatingMiddle
     descriptionLabel.text = description
     descriptionLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 13), maximumPointSize: 22)
+    descriptionLabel.adjustsFontForContentSizeCategory = true
     descriptionLabel.textColor = .secondaryLabel
     descriptionLabel.numberOfLines = 2
     addressLabel.text = address
     addressLabel.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular), maximumPointSize: 20)
-    addressLabel.textColor = .tertiaryLabel
+    addressLabel.adjustsFontForContentSizeCategory = true
+    addressLabel.textColor = .secondaryLabel
     addressLabel.lineBreakMode = .byTruncatingMiddle
     go.image = UIImage(systemName: "arrow.right.circle.fill",
                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .regular))
-    go.tintColor = .tertiaryLabel
+    go.tintColor = .secondaryLabel
     go.contentMode = .center
-    for v in [glyph, titleLabel, descriptionLabel, addressLabel, go] as [UIView] {
+    transport.textColor = .secondaryLabel
+    transport.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .medium), maximumPointSize: 18)
+    transport.adjustsFontForContentSizeCategory = true
+    for v in [glyph, titleLabel, descriptionLabel, addressLabel, transport, go] as [UIView] {
       v.isUserInteractionEnabled = false
       addSubview(v)
     }
@@ -195,6 +202,11 @@ final class MoshQuickHostHeader: MoshQuickPressable, MoshQuickTarget {
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func showTransport(_ name: String) {
+    transport.text = name
+    accessibilityValue = name
+  }
 
   private var _lines: [UILabel] {
     [titleLabel, descriptionLabel, addressLabel].filter { !($0.text ?? "").isEmpty }
@@ -220,6 +232,11 @@ final class MoshQuickHostHeader: MoshQuickPressable, MoshQuickTarget {
     let textTop = (height - textH) / 2
     for (label, f) in frames { label.frame = f.offsetBy(dx: 0, dy: textTop) }
     for label in [titleLabel, descriptionLabel, addressLabel] where !_lines.contains(label) { label.frame = .zero }
+    transport.sizeToFit()
+    let inset = transport.bounds.width + 10
+    titleLabel.frame.size.width = max(1, textW - inset)
+    transport.frame.origin = CGPoint(x: textX + textW - transport.bounds.width,
+                                     y: titleLabel.frame.midY - transport.bounds.height / 2)
     glyph.frame = CGRect(x: pad, y: (height - side) / 2, width: side, height: side)
     glyphImage.frame = glyph.bounds
     go.frame = CGRect(x: width - pad - goSide, y: (height - goSide) / 2, width: goSide, height: goSide)
@@ -251,6 +268,7 @@ final class MoshQuickTile: MoshQuickPressable, MoshQuickTarget {
     icon.contentMode = .center
     titleLabel.text = title
     titleLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .medium), maximumPointSize: 24)
+    titleLabel.adjustsFontForContentSizeCategory = true
     titleLabel.textColor = .label
     // Project names are often one long word (`visitcarlingford`): shrink a little first, and if it
     // still does not fit, cut the middle so the start and the end, which tell projects apart, stay.
@@ -259,6 +277,7 @@ final class MoshQuickTile: MoshQuickPressable, MoshQuickTarget {
     titleLabel.lineBreakMode = .byTruncatingMiddle
     subtitleLabel.text = subtitle
     subtitleLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12), maximumPointSize: 20)
+    subtitleLabel.adjustsFontForContentSizeCategory = true
     subtitleLabel.textColor = .secondaryLabel
     subtitleLabel.lineBreakMode = .byTruncatingTail
     subtitleLabel.isHidden = subtitle == nil
@@ -267,7 +286,8 @@ final class MoshQuickTile: MoshQuickPressable, MoshQuickTarget {
       addSubview(v)
     }
     accessibilityIdentifier = project.map { "project:" + alias + ":" + $0.id } ?? alias
-    accessibilityLabel = [title, subtitle].compactMap { $0 }.joined(separator: ", ")
+    accessibilityLabel = [title, subtitle ?? (project == nil ? nil : alias)].compactMap { $0 }.joined(separator: ", ")
+    accessibilityHint = project == nil ? "Open the host session" : "Open this project"
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -357,7 +377,8 @@ final class MoshQuickHostCard: UIView {
     CATransaction.commit()
     guard !tiles.isEmpty else { return headerH }
     divider.frame = CGRect(x: 14, y: headerH, width: width - 28, height: 1 / UIScreen.main.scale)
-    let gridH = moshQuickGrid(tiles, origin: CGPoint(x: 12, y: headerH + 12), width: width - 24, minWidth: 140, gap: 8)
+    let tileWidth: CGFloat = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 230 : 140
+    let gridH = moshQuickGrid(tiles, origin: CGPoint(x: 12, y: headerH + 12), width: width - 24, minWidth: tileWidth, gap: 8)
     return headerH + 12 + gridH + 12
   }
 }
@@ -381,10 +402,12 @@ final class MoshQuickNotice: UIView {
     layer.borderColor = UIColor.moshroomTint.withAlphaComponent(0.4).cgColor
     title.text = "The connection to \(host) ended"
     title.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 24)
+    title.adjustsFontForContentSizeCategory = true
     title.textColor = .label
     title.numberOfLines = 0
     body.text = lines.joined(separator: "\n")
     body.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .monospacedSystemFont(ofSize: 12, weight: .regular), maximumPointSize: 20)
+    body.adjustsFontForContentSizeCategory = true
     body.textColor = .secondaryLabel
     body.numberOfLines = 0
     closeImage.tintColor = .secondaryLabel
@@ -405,7 +428,7 @@ final class MoshQuickNotice: UIView {
     let textW = max(40, width - pad * 2 - 32)
     let titleH = ceil(title.sizeThatFits(CGSize(width: textW, height: .greatestFiniteMagnitude)).height)
     title.frame = CGRect(x: pad, y: pad, width: textW, height: titleH)
-    var y = title.frame.maxY
+    var y = max(title.frame.maxY, 40)
     if !(body.text ?? "").isEmpty {
       let bodyH = ceil(body.sizeThatFits(CGSize(width: width - pad * 2, height: .greatestFiniteMagnitude)).height)
       body.frame = CGRect(x: pad, y: y + 6, width: width - pad * 2, height: bodyH)
@@ -413,7 +436,7 @@ final class MoshQuickNotice: UIView {
     } else {
       body.frame = .zero
     }
-    close.frame = CGRect(x: width - pad - 24, y: pad - 4, width: 28, height: 28)
+    close.frame = CGRect(x: width - 46, y: 2, width: 44, height: 44)
     closeImage.frame = close.bounds
     return y + pad
   }
@@ -461,6 +484,9 @@ final class MoshnectorView: UIView {
     // The page sits on the backdrop (the terminal's own ground); the folders carry the colour.
     backgroundColor = .clear
 
+    registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: MoshnectorView, _) in
+      view.setNeedsLayout()
+    }
     // No title on purpose: the switcher and the folders say what this is.
     modeControl.selectedSegmentIndex = 0
     // Mushroom-red selection with white text — the house switcher, styled once for the whole
@@ -468,6 +494,7 @@ final class MoshnectorView: UIView {
     modeControl.addAction(UIAction { [weak self] _ in
       guard let self else { return }
       self.mode = self.modeControl.selectedSegmentIndex == 1 ? .mosh : .ssh
+      self._showTransports()
     }, for: .valueChanged)
 
     scroll.showsHorizontalScrollIndicator = false
@@ -485,24 +512,21 @@ final class MoshnectorView: UIView {
     addSubview(scroll)
     scroll.addSubview(modeControl)
 
-    let emptyPara = NSMutableParagraphStyle()
-    emptyPara.alignment = .center
-    emptyPara.lineSpacing = 7
-    emptyLabel.attributedText = NSAttributedString(
-      string: "No saved hosts yet.\nAdd one in Settings › Hosts.",
-      attributes: [.paragraphStyle: emptyPara,
-                   .font: UIFont.systemFont(ofSize: 15),
-                   .foregroundColor: UIColor.secondaryLabel])
+    emptyLabel.text = "No saved hosts yet.\nAdd one in Settings › Hosts & Projects."
+    emptyLabel.font = .preferredFont(forTextStyle: .subheadline)
+    emptyLabel.adjustsFontForContentSizeCategory = true
+    emptyLabel.textAlignment = .center
+    emptyLabel.textColor = .secondaryLabel
     emptyLabel.numberOfLines = 0
     emptyLabel.isHidden = true
     scroll.addSubview(emptyLabel)
 
     for (label, text) in [(recentCaption, "RECENT"), (hostsCaption, "HOSTS")] {
-      label.attributedText = NSAttributedString(string: text, attributes: [
-        .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
-        .foregroundColor: UIColor.secondaryLabel,
-        .kern: 0.8,
-      ])
+      label.text = text
+      label.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .semibold), maximumPointSize: 20)
+      label.adjustsFontForContentSizeCategory = true
+      label.textColor = .secondaryLabel
+      label.accessibilityTraits.insert(.header)
       label.isHidden = true
       scroll.addSubview(label)
     }
@@ -544,13 +568,10 @@ final class MoshnectorView: UIView {
     if signature != builtFrom {
       builtFrom = signature
       _rebuild()
+    } else {
+      _showTransports()
     }
     if fromTop { scroll.setContentOffset(.zero, animated: false) }
-  }
-
-  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-    super.traitCollectionDidChange(previous)
-    if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory { _rebuild() }
   }
 
   private func _signature() -> String {
@@ -643,6 +664,17 @@ final class MoshnectorView: UIView {
       // Before the folders, so VoiceOver reads the page in the order it is drawn.
       if let first = cards.first { scroll.insertSubview(tile, belowSubview: first) } else { scroll.addSubview(tile) }
     }
+    _showTransports()
+  }
+
+  private func _showTransports() {
+    for card in cards {
+      let mode = _tapMode(for: card.header.alias)
+      let name = mode == .tmux ? "tmux" : (mode == .ssh ? "SSH" : "Mosh")
+      card.header.showTransport(name)
+      for tile in card.tiles { tile.accessibilityValue = name }
+      for tile in recentTiles where tile.alias == card.header.alias { tile.accessibilityValue = name }
+    }
     setNeedsLayout()
   }
 
@@ -659,6 +691,9 @@ final class MoshnectorView: UIView {
   // What a tap on this host runs: in SSH mode a host opens in tmux (its session lives on the server)
   // unless its "Use tmux with SSH" setting is off.
   private func _tapMode(for alias: String) -> MoshnectorMode {
+    #if MOSHROOM_PUBLISHING_OPTION_DEVELOPER
+    if storeProjects != nil { return mode == .ssh && alias != "studio" ? .tmux : mode }
+    #endif
     if mode == .ssh, MoshHosts.withHost(alias)?.moshroomUsesTmux == true {
       return .tmux
     }
@@ -715,7 +750,7 @@ final class MoshnectorView: UIView {
       y = recentCaption.frame.maxY + 8
       // Lined up with the folders' columns (two on a phone), at most two rows: Recent is a shortcut,
       // never a second list.
-      let columns = max(2, hostColumns)
+      let columns = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? hostColumns : max(2, hostColumns)
       let shown = Array(recentTiles.prefix(columns * (columns > 2 ? 1 : 2)))
       recentTiles.forEach { $0.isHidden = !shown.contains($0) }
       y += moshQuickGrid(shown, origin: CGPoint(x: x0, y: y), width: contentW, minWidth: 0, gap: gap,
@@ -810,15 +845,17 @@ final class MoshonboardView: UIView {
     icon.setContentHuggingPriority(.required, for: .vertical)
 
     let title = UILabel()
-    title.text = "Welcome to Moshroom"
-    title.font = .systemFont(ofSize: 20, weight: .semibold)
+    title.text = "Connect a server"
+    title.font = .preferredFont(forTextStyle: .title2)
+    title.adjustsFontForContentSizeCategory = true
     title.textColor = .label
     title.textAlignment = .center
     title.numberOfLines = 0
 
     let message = UILabel()
-    message.text = "To get started, add a server you can reach over SSH. Log in with a password or an SSH key."
-    message.font = .systemFont(ofSize: 15)
+    message.text = "Save an SSH host with its address, username and password or key."
+    message.font = .preferredFont(forTextStyle: .callout)
+    message.adjustsFontForContentSizeCategory = true
     message.textColor = .secondaryLabel
     message.textAlignment = .center
     message.numberOfLines = 0
@@ -835,14 +872,26 @@ final class MoshonboardView: UIView {
     stack.setCustomSpacing(6, after: icon)
     stack.setCustomSpacing(22, after: message)
     stack.setCustomSpacing(8, after: addHost)
+    stack.arrangedSubviews.forEach { $0.setContentCompressionResistancePriority(.required, for: .vertical) }
     stack.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(stack)
-
+    let scroll = UIScrollView()
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(scroll)
+    scroll.addSubview(stack)
+    let content = scroll.contentLayoutGuide
+    let fit = scroll.heightAnchor.constraint(equalTo: content.heightAnchor)
+    fit.priority = .defaultHigh
     NSLayoutConstraint.activate([
-      stack.topAnchor.constraint(equalTo: topAnchor, constant: 28),
-      stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
-      stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
-      stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -24),
+      scroll.topAnchor.constraint(equalTo: topAnchor),
+      scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+      scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+      stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
+      stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+      stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+      stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+      stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40),
+      fit,
     ])
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

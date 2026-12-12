@@ -394,12 +394,11 @@ extension TermController: TermDeviceDelegate {
       return
     }
 
-    weak var termView = _termView
     let id = UUID()
     _apiCalls[id] = call(session, request)
       .receive(on: RunLoop.main)
       .sink(receiveCompletion: { [weak self] _ in self?._apiCalls[id] = nil },
-            receiveValue: { termView?.apiResponse(api, response: $0) })
+            receiveValue: { [weak termView = _termView] in termView?.apiResponse(api, response: $0) })
   }
 
   public func deviceSendsPaste(_ text: String, submit: Bool, completion: @escaping () -> Void) -> Bool {
@@ -608,7 +607,7 @@ extension TermController: SuspendableSession {
   var moshroomTransportName: String? {
     guard moshroomUploadHost != nil else { return nil }
     switch (_session as? MCPSession)?.sessionParams?.childSessionType {
-    case "tmux": return "tmux"
+    case "tmux": return _catchUp.reconnecting ? "tmux · Reconnecting" : "tmux"
     case "mosh": return "mosh"
     case "ssh": return "ssh"
     default: return nil
@@ -618,6 +617,10 @@ extension TermController: SuspendableSession {
   /// Whether this tab's live child is a tmux control-mode session (reconnecting re-attaches it).
   var moshroomIsTmuxSession: Bool {
     (_session as? MCPSession)?.sessionParams?.childSessionType == "tmux"
+  }
+
+  var moshroomTmuxReadyForInput: Bool {
+    (_session as? MCPSession)?.moshroomTmuxReadyForInput == true
   }
 
   /// What a swipe may become in a remote alternate screen that neither reports the mouse nor has
@@ -641,7 +644,8 @@ extension TermController: SuspendableSession {
   /// Connect does, without losing the tab. For a session whose server no longer answers (it rebooted,
   /// or the network in between blocks it): mosh itself never gives up on a server it has heard from.
   func moshroomReconnect() {
-    guard let host = moshroomReconnectHost, let mcp = _session as? MCPSession else { return }
+    resumeIfNeeded()
+    guard !meta.isSuspended, let host = moshroomReconnectHost, let mcp = _session as? MCPSession else { return }
     moshroomConnectedHost = host
     // tmux attaches again to the same remote session (the command is only a label for it there);
     // mosh connects again to the same project, whose startup script finds its session still there.
@@ -722,9 +726,11 @@ extension TermController: SuspendableSession {
 
 extension TermController {
   /// The tab is in front of the user again: a tmux session shared with another device takes back the
-  /// window size this terminal needs (see MoshroomTmux.moshroomClaimSize).
-  func moshroomClaimTmuxSize() {
-    (_session as? MCPSession)?.moshroomClaimTmuxSize()
+  /// window size this terminal needs (see MoshroomTmux.moshroomDidFocus).
+  func moshroomFocusTmux() {
+    guard !meta.isSuspended, _termDevice.isReady,
+          viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive else { return }
+    (_session as? MCPSession)?.moshroomFocusTmux()
   }
 
   /// The terminal may come back blank for a moment: the app returning, a parked session waking, a
@@ -735,7 +741,7 @@ extension TermController {
   /// sit over content. Only for a tab with a session to come back (a fresh local shell is blank by
   /// design), never for more than 15 s, and only while the tab is on screen.
   func moshroomBeginCatchUp() {
-    guard !_catchUp.active else { return }
+    guard !_catchUp.reconnecting, !_catchUp.active else { return }
     _catchUp.token += 1
     let token = _catchUp.token
     _catchUp.active = true
@@ -797,8 +803,9 @@ extension TermController {
   @objc func _moshroomTmuxReconnecting(_ n: Notification) {
     guard let session = _session, (n.object as AnyObject?) === session else { return }
     let on = (n.userInfo?["reconnecting"] as? Bool) ?? false
+    _catchUp.reconnecting = on
     if on {
-      let host = (n.userInfo?["host"] as? String) ?? ""
+      let host = moshroomConnectionTitle ?? (n.userInfo?["host"] as? String) ?? ""
       // Not the content check's loader: this one stays until the session answers again.
       _catchUp.token += 1
       _catchUp.active = false
@@ -869,6 +876,7 @@ final class MoshroomCatchUp {
   var token = 0
   var active = false
   var shown = false
+  var reconnecting = false
   var startedAt = Date()
   var loader: MoshroomCatchUpView?
 }
@@ -906,6 +914,7 @@ final class MoshroomCatchUpView: UIView {
     caption.font = .systemFont(ofSize: 13, weight: .semibold)
     caption.textColor = UIColor.white.withAlphaComponent(0.7)
     caption.textAlignment = .center
+    caption.numberOfLines = 2
     caption.lineBreakMode = .byTruncatingMiddle
     addSubview(caption)
 
@@ -945,7 +954,7 @@ final class MoshroomCatchUpView: UIView {
     caption.textColor = ink.withAlphaComponent(onLight ? 0.6 : 0.7)
     ring.strokeColor = ink.withAlphaComponent(0.10).cgColor
     isHidden = false
-    _animate()
+    if !UIAccessibility.isReduceMotionEnabled { _animate() }
     UIView.animate(withDuration: 0.2) { self.alpha = 1 }
   }
 
@@ -991,15 +1000,12 @@ final class MoshroomCatchUpView: UIView {
   @objc var themeName: String? = nil
   @objc var fontName: String? = nil
   @objc var fontSize: Int = 16
-  @objc var layoutMode: Int = 0
   @objc var boldAsBright: Bool = false
   @objc var enableBold: UInt = 0
-  @objc var layoutLocked: Bool = false
-  @objc var layoutLockedFrame: CGRect = .zero
 
   private enum Key: CodingKey {
     case viewSize, rows, cols, themeName, fontName, fontSize
-    case layoutMode, boldAsBright, enableBold, layoutLocked, layoutLockedFrame
+    case boldAsBright, enableBold
   }
 
   override init() { super.init() }
@@ -1012,11 +1018,8 @@ final class MoshroomCatchUpView: UIView {
     self.themeName = coder.bk_decode(for: Key.themeName)
     self.fontName = coder.bk_decode(for: Key.fontName)
     self.fontSize = coder.bk_decode(for: Key.fontSize)
-    self.layoutMode = coder.bk_decode(for: Key.layoutMode)
     self.boldAsBright = coder.bk_decode(for: Key.boldAsBright)
     self.enableBold = coder.bk_decode(for: Key.enableBold)
-    self.layoutLocked = coder.bk_decode(for: Key.layoutLocked)
-    self.layoutLockedFrame = coder.bk_decode(for: Key.layoutLockedFrame)
   }
 
   func encode(with coder: NSCoder) {
@@ -1026,11 +1029,8 @@ final class MoshroomCatchUpView: UIView {
     coder.bk_encode(themeName, for: Key.themeName)
     coder.bk_encode(fontName, for: Key.fontName)
     coder.bk_encode(fontSize, for: Key.fontSize)
-    coder.bk_encode(layoutMode, for: Key.layoutMode)
     coder.bk_encode(boldAsBright, for: Key.boldAsBright)
     coder.bk_encode(enableBold, for: Key.enableBold)
-    coder.bk_encode(layoutLocked, for: Key.layoutLocked)
-    coder.bk_encode(layoutLockedFrame, for: Key.layoutLockedFrame)
   }
 
   static var supportsSecureCoding: Bool { true }
@@ -1042,7 +1042,6 @@ final class MoshroomCatchUpView: UIView {
     state.themeName = MoshroomDefaults.selectedThemeName()
     state.enableBold = UInt(MoshroomDefaults.enableBold())
     state.boldAsBright = MoshroomDefaults.isBoldAsBright()
-    state.layoutMode = MoshroomDefaults.layoutMode().rawValue
     return state
   }
 }

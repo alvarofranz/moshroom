@@ -22,12 +22,100 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 
+import Combine
 import Foundation
 import SwiftUI
 
 struct SettingsView: View {
 
   @ObservedObject private var typing = MoshroomTyping.shared
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var query = ""
+  @State private var selection: Category?
+
+  private enum Category: String, CaseIterable {
+    case connect = "Connections"
+    case terminal = "Terminal"
+    case tools = "Files & Music"
+    case security = "Security"
+    case sync = "iCloud"
+    case help = "Help & About"
+
+    var icon: String {
+      switch self {
+      case .connect: return "server.rack"
+      case .terminal: return "terminal"
+      case .tools: return "folder"
+      case .security: return "lock"
+      case .sync: return "icloud"
+      case .help: return "questionmark.circle"
+      }
+    }
+
+    var keywords: String {
+      switch self {
+      case .connect: return "hosts projects ssh tmux mosh keys certificates default agent"
+      case .terminal: return "typing keyboard shortcuts composer automatic direct style theme font size notifications bell"
+      case .tools: return "moshxplore editor text size moshify cache audio storage"
+      case .security: return "lock password face id touch id passcode biometric"
+      case .sync: return "sync keychain secrets 2fa snippets"
+      case .help: return "welcome tour support export logs version licenses diagnostics"
+      }
+    }
+  }
+
+  private var search: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+      TextField(typeSize.isAccessibilitySize ? "Search" : "Search settings", text: $query)
+        .accessibilityLabel("Search settings")
+        .textFieldStyle(.plain)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .accessibilityIdentifier("settings.search")
+      if !query.isEmpty {
+        Button { query = "" } label: {
+          Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain).moshCatalystPlainButtons()
+        .accessibilityLabel("Clear search")
+      }
+    }
+    .padding(.leading, 14)
+    .padding(.trailing, 4)
+    .frame(minHeight: 44)
+    .background(Color(UIColor.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private func categoryButton(_ category: Category?) -> some View {
+    let selected = category == selection && query.isEmpty
+    return Button {
+      query = ""
+      selection = category
+    } label: {
+      HStack(spacing: 12) {
+        Image(systemName: category?.icon ?? "square.grid.2x2").frame(width: 22)
+          .foregroundStyle(selected ? .white : Color.moshTint)
+        Text(category?.rawValue ?? "All settings")
+          .font(.body.weight(selected ? .semibold : .regular))
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 12)
+      .frame(minHeight: 46)
+      .foregroundStyle(.primary)
+      .background(selected ? Color.moshTint : .clear, in: RoundedRectangle(cornerRadius: 12))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain).moshCatalystPlainButtons()
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func visible(_ category: Category, wide: Bool) -> Bool {
+    let words = query.split(whereSeparator: \.isWhitespace)
+    guard !words.isEmpty else { return !wide || selection == nil || selection == category }
+    let text = category.rawValue + " " + category.keywords
+    return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+  }
 
   var onClose: () -> Void = {}
   var onWelcomeTour: () -> Void = {}
@@ -38,7 +126,7 @@ struct SettingsView: View {
   @State private var _lockError = ""
   @AppStorage(MoshxploreStyle.textSizeKey) private var _moshxploreTextSize: Int = MoshxploreStyle.defaultTextSize
   @AppStorage(Moshify.cacheGBKey) private var _moshifyCacheGB: Int = 2
-  private var _iCloudAvailable: Bool { FileManager.default.ubiquityIdentityToken != nil }
+  private var _iCloudAvailable: Bool { !MoshroomStoreCaptureMode.enabled && FileManager.default.ubiquityIdentityToken != nil }
 
   // Sync status for the iCloud section: "Syncing…" while a pass runs, then "2m ago" plus one
   // honest line about what the pass saw and did ("2 hosts · 14 snips · fetched from iCloud").
@@ -53,269 +141,56 @@ struct SettingsView: View {
   private let _clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
   var body: some View {
-    List {
-      Section {
-        Row {
-          Label("Keys & Certificates", systemImage: "key")
-        } details: {
-          KeyListView()
-        }
-        Row {
-          Label("Hosts", systemImage: "server.rack")
-        } details: {
-          HostListView()
-        }
-        Row {
-          Label("Default Agent", systemImage: "key.viewfinder")
-        } details: {
-          DefaultAgentSettingsView()
-        }
-      } header: {
-        Text("Connect")
-      } footer: {
-        Text("Identity keys, saved hosts and SSH agent defaults.")
-      }
-
-      Section {
-        Picker(selection: Binding(get: { typing.mode }, set: { typing.select($0) })) {
-          ForEach(MoshroomTypingMode.allCases) { mode in Text(mode.title).tag(mode) }
-        } label: {
-          Label("Typing", systemImage: "keyboard")
-        }
-        .id(typing.mode) // Refresh Catalyst's native popup after a choice in the covering tour.
-        .accessibilityIdentifier("settings.typing")
-        Text(typing.mode.detail)
-          .font(.footnote)
-          .foregroundColor(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-        Row {
-          Label("Style", systemImage: "paintpalette")
-        } details: {
-          StyleCustomizationView()
-        }
-        Row {
-          Label("Keyboard", systemImage: "keyboard")
-        } details: {
-          KBConfigView(config: KBTracker.shared.loadConfig())
-        }
-        Row {
-          Label("Notifications", systemImage: "bell")
-        } details: {
-          MoshNotificationsView()
-        }
-      } header: {
-        Text("Terminal")
-      } footer: {
-        Text("Theme, font and size; keyboard shortcuts; bell and notifications.")
-      }
-
-      Section {
-        HStack {
-          Label("Editor Text Size", systemImage: "textformat.size")
-          Spacer()
-          Text("\(_moshxploreTextSize) px")
-            .foregroundColor(.secondary)
-            .monospacedDigit()
-          Stepper("", value: $_moshxploreTextSize, in: MoshxploreStyle.textSizeRange)
-            .labelsHidden()
-        }
-      } header: {
-        Text("Moshxplore")
-      } footer: {
-        Text("Text size for the file viewer and editor content.")
-      }
-
-      Section {
-        HStack {
-          Label("Music Cache", systemImage: "music.note")
-          Spacer()
-          Text("\(_moshifyCacheGB) GB")
-            .foregroundColor(.secondary)
-            .monospacedDigit()
-          Stepper("", value: $_moshifyCacheGB, in: 1...8)
-            .labelsHidden()
-        }
-      } header: {
-        Text("Moshify")
-      } footer: {
-        Text("One budget for all your music, whichever server or tab it came from. When it is full, the tracks you played longest ago make room for the ones playing next.")
-      }
-
-      Section {
-        Toggle(isOn: $_requireBiometric) {
-          Label(MoshAppLock.unlockMethod.icon == "lock" ? "Require password" : "Require \(MoshAppLock.unlockMethod.name) / passcode",
-                systemImage: MoshAppLock.unlockMethod.icon)
-        }
-        .onChange(of: _requireBiometric) { on in
-          // A lock this device cannot open (no passcode set) would shut the user out of the app.
-          if on && !MoshAppLock.canAuthenticate {
-            _requireBiometric = false
-            _lockError = "Set a device passcode first: without one there is nothing to unlock Moshroom with."
-            return
-          }
-          MoshroomDefaults.setRequireBiometricUnlock(on)
-          MoshroomDefaults.save()
-        }
-      } header: {
-        Text("Security")
-      } footer: {
-        Text(MoshAppLock.unlockMethod.icon == "lock"
-             ? "Ask for your password to open Moshroom, and hide its contents in the app switcher."
-             : "Ask for \(MoshAppLock.unlockMethod.name) or your passcode to open Moshroom, and hide its contents in the app switcher.")
-      }
-
-      Section {
-        Toggle(isOn: $_iCloudSyncOn) {
-          Label("Enabled", systemImage: "icloud")
-        }
-        .disabled(!_iCloudAvailable)
-        .onChange(of: _iCloudSyncOn) { on in
-          guard on != MoshroomDefaults.isICloudSyncEnabled() else { return }
-          MoshroomDefaults.setICloudSyncEnabled(on)
-          MoshroomDefaults.save()
-          // Turning it on is a full pass, secrets included: everything already on this device gets
-          // re-written into the iCloud Keychain, not just what gets saved from now on. Either way the
-          // mirror forgets the previous sync period, so nothing removed meanwhile reads as a deletion.
-          HostsCloudMirror.syncSettingDidChange(enabled: on)
-          _refreshHealth()
-        }
-
-        if _iCloudSyncOn && _iCloudAvailable {
-          // What the last pass saw, one line per kind. A single trailing paragraph of counts was
-          // unreadable; a row each reads like a receipt and has room to breathe.
-          if let status = _syncStatus {
-            ForEach(status.counts, id: \.label) { item in
-              HStack {
-                Text(item.label).foregroundColor(.secondary)
-                Spacer()
-                Text("\(item.count)").monospacedDigit()
-              }
-              .font(.subheadline)
+    GeometryReader { geometry in
+      let wide = geometry.size.width >= 780 && !typeSize.isAccessibilitySize
+      HStack(alignment: .top, spacing: 0) {
+        if wide {
+          ScrollView {
+            VStack(spacing: 6) {
+              search.padding(.bottom, 10)
+              categoryButton(nil)
+              ForEach(Category.allCases, id: \.self) { categoryButton($0) }
             }
-            HStack(alignment: .firstTextBaseline) {
-              Text("Last sync").foregroundColor(.secondary)
-              Spacer()
-              VStack(alignment: .trailing, spacing: 2) {
-                if _isSyncing {
-                  HStack(spacing: 6) { ProgressView(); Text("Syncing…") }
-                } else if let last = _lastSync {
-                  Text(_agoLabel(last))
-                }
-                Text(status.state)
-              }
-              .multilineTextAlignment(.trailing)
-            }
-            .font(.subheadline)
-          } else if let summary = _syncSummary {
-            // Before the first structured pass (or an unavailable container): the plain sentence.
-            Text(summary).font(.subheadline).foregroundColor(.secondary)
+            .padding(16)
           }
-
-          if let health = _health, !health.isEmpty {
-            HStack {
-              Text("Secrets").foregroundColor(.secondary)
-              Spacer()
-              Text(health.label).monospacedDigit()
-            }
-            .font(.subheadline)
-          }
-
-          if let health = _health, health.incompleteKeys > 0 {
-            // The one state a user cannot diagnose alone: the record travelled, the private half did
-            // not. Named here, in the sync section, because that is where they come looking.
-            VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
-                Text(health.incompleteKeys == 1
-                     ? "1 key is waiting for its private half"
-                     : "\(health.incompleteKeys) keys are waiting for their private half")
-              }
-              Text(Moshsync.incompleteKeysHint)
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline)
-          }
-
-          // Sync Now closes the section: the status above is what you read, this is what you press.
-          Button {
-            HostsCloudMirror.syncNow()
-          } label: {
-            HStack {
-              Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
-                .foregroundColor(.primary)
-              Spacer()
-              if _isSyncing { ProgressView() }
-            }
-          }
-          .disabled(_isSyncing)
+          .frame(width: 244)
+          Divider()
         }
-      } header: {
-        Text("Sync with iCloud")
-      } footer: {
-        Text(_iCloudAvailable
-             ? "One switch for everything: hosts, keys, snippets, passwords and 2FA codes follow your devices, secrets end-to-end encrypted through your iCloud Keychain. Turning it on brings across what you already had, not just what you save next. Turning it off stops new items from syncing. Secrets already in your iCloud Keychain stay there: editing one still updates your other devices, and deleting one removes it everywhere. Secure Enclave keys never leave this device."
-             : "Sign in to iCloud to sync your hosts, keys, snippets, passwords and 2FA codes across your devices.")
-      }
-
-      Section {
-        Button(action: onWelcomeTour) {
-          Label("Welcome Tour", systemImage: "sparkles")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .moshCatalystPlainButtons()
-        .accessibilityIdentifier("settings.welcome-tour")
-        RowWithStoryBoardId(content: {
-          HStack {
-            Label("About", systemImage: "questionmark.circle")
-            Spacer()
-            Text(_moshroomVersion).foregroundColor(.secondary)
+        List {
+          if !wide {
+            search.listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
           }
-        }, storyBoardId: "MoshAboutViewController")
-
-        Row {
-          Label("Support", systemImage: "book")
-        } details: {
-          SupportView()
+          if visible(.connect, wide: wide) { connectionsSection }
+          if visible(.terminal, wide: wide) { terminalSection }
+          if visible(.tools, wide: wide) { toolsSection }
+          if visible(.security, wide: wide) { securitySection }
+          if visible(.sync, wide: wide) { syncSection }
+          if visible(.help, wide: wide) { helpSection }
+          if !Category.allCases.contains(where: { visible($0, wide: wide) }) {
+            ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
+          }
         }
-
-        ShareLink(item: MoshLog.fileURL) {
-          Label("Export Logs", systemImage: "square.and.arrow.up")
-        }
-      } header: {
-        Text("About & Support")
-      } footer: {
-        Text("The app version, bundled licenses, and the project's home on GitHub. Export Logs shares Moshroom's on-device diagnostic log (no passwords or message contents) to help troubleshoot.")
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(18)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxWidth: 850)
+        .frame(maxWidth: .infinity)
       }
     }
     .onAppear {
+      guard !MoshroomStoreCaptureMode.enabled else { return }
       MoshLog.ensureFileExists()   // so Export Logs always has a real file to share
       _iCloudSyncOn = MoshroomDefaults.isICloudSyncEnabled()
       _requireBiometric = MoshroomDefaults.isRequireBiometricUnlock()
-      _isSyncing = HostsCloudMirror.isSyncing
-      _lastSync = HostsCloudMirror.lastSyncDate
-      _syncSummary = HostsCloudMirror.lastSyncSummary
-      _syncStatus = HostsCloudMirror.lastSyncStatus
-      _now = Date()
-      _refreshHealth()
+      refreshSyncStatus()
     }
     .onReceive(NotificationCenter.default.publisher(for: HostsCloudMirror.syncStateNotification)) { _ in
-      _isSyncing = HostsCloudMirror.isSyncing
-      _lastSync = HostsCloudMirror.lastSyncDate
-      _syncSummary = HostsCloudMirror.lastSyncSummary
-      _syncStatus = HostsCloudMirror.lastSyncStatus
-      _now = Date()
-      _refreshHealth()
+      refreshSyncStatus()
     }
     .onReceive(_clock) { now in
       _now = now   // keeps the "2m ago" label honest while the screen sits open
     }
     .alert(errorMessage: $_lockError)
-    .listStyle(.insetGrouped)
-    // Sections need a visible gap: the default spacing ran them together into one grey slab.
-    .listSectionSpacing(26)
     .moshReadableWidth()
     .moshHubChrome(title: "Settings", leading: {
       Button(action: onClose) { MoshNavGlyph(systemName: "xmark") }
@@ -327,8 +202,257 @@ struct SettingsView: View {
 
   }
 
-  // A handful of keychain attribute queries — no values read, nothing decrypted — and it has to run
-  // where MoshPubKey lives, which is the main thread.
+  private var connectionsSection: some View {
+    Section {
+      Row {
+        Label("Hosts & Projects", systemImage: "server.rack")
+      } details: {
+        HostListView()
+      }
+      Row {
+        Label("Keys & Certificates", systemImage: "key")
+      } details: {
+        KeyListView()
+      }
+      Row {
+        Label("Default Agent", systemImage: "key.viewfinder")
+      } details: {
+        DefaultAgentSettingsView()
+      }
+    } header: {
+      Text(Category.connect.rawValue)
+    }
+  }
+
+  private var terminalSection: some View {
+    Section {
+      Picker(selection: Binding(get: { typing.mode }, set: { typing.select($0) })) {
+        ForEach(MoshroomTypingMode.allCases) { mode in Text(mode.title).tag(mode) }
+      } label: {
+        Label("Typing", systemImage: "keyboard")
+      }
+      .id(typing.mode) // Refresh Catalyst's native popup after a choice in the covering tour.
+      .accessibilityIdentifier("settings.typing")
+      Text(typing.mode.detail)
+        .font(.footnote)
+        .foregroundColor(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      Row {
+        Label("Theme & Font", systemImage: "paintpalette")
+      } details: {
+        StyleCustomizationView()
+      }
+      Row {
+        Label("Keyboard", systemImage: "keyboard")
+      } details: {
+        KBConfigView(config: KBTracker.shared.loadConfig())
+      }
+      Row {
+        Label("Notifications", systemImage: "bell")
+      } details: {
+        MoshNotificationsView()
+      }
+    } header: {
+      Text(Category.terminal.rawValue)
+    }
+  }
+
+  private var toolsSection: some View {
+    Section {
+      adjustment("Editor text size", icon: "textformat.size", value: $_moshxploreTextSize,
+                 range: MoshxploreStyle.textSizeRange, unit: "px")
+      adjustment("Music cache", icon: "music.note", value: $_moshifyCacheGB,
+                 range: 1...8, unit: "GB")
+    } header: {
+      Text(Category.tools.rawValue)
+    } footer: {
+      Text("All music libraries share this space. The least recently played tracks leave the cache first.")
+    }
+  }
+
+  private func adjustment(_ title: String, icon: String, value: Binding<Int>,
+                          range: ClosedRange<Int>, unit: String) -> some View {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading))
+                                            : AnyLayout(HStackLayout())
+    let reading = "\(value.wrappedValue) \(unit)"
+    return layout {
+      Label(title, systemImage: icon)
+      HStack {
+        Spacer(minLength: 0)
+        Text(reading).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+        Stepper(title, value: value, in: range)
+          .labelsHidden()
+          .accessibilityLabel(title)
+          .accessibilityValue(reading)
+      }
+    }
+  }
+
+  private var securitySection: some View {
+    Section {
+      Toggle(isOn: $_requireBiometric) {
+        Label(MoshAppLock.unlockMethod.icon == "lock" ? "Require password" : "Require \(MoshAppLock.unlockMethod.name) / passcode",
+              systemImage: MoshAppLock.unlockMethod.icon)
+      }
+      .onChange(of: _requireBiometric) { _, on in
+        // A lock this device cannot open (no passcode set) would shut the user out of the app.
+        if on && !MoshAppLock.canAuthenticate {
+          _requireBiometric = false
+          _lockError = "Set a device passcode first: without one there is nothing to unlock Moshroom with."
+          return
+        }
+        MoshroomDefaults.setRequireBiometricUnlock(on)
+        MoshroomDefaults.save()
+      }
+    } header: {
+      Text("Security")
+    } footer: {
+      Text(MoshAppLock.unlockMethod.icon == "lock"
+           ? "Ask for your password to open Moshroom, and hide its contents in the app switcher."
+           : "Ask for \(MoshAppLock.unlockMethod.name) or your passcode to open Moshroom, and hide its contents in the app switcher.")
+    }
+  }
+
+  private var syncSection: some View {
+    Section {
+      Toggle(isOn: $_iCloudSyncOn) {
+        Label("Sync with iCloud", systemImage: "icloud")
+      }
+      .disabled(!_iCloudAvailable)
+      .onChange(of: _iCloudSyncOn) { _, on in
+        guard on != MoshroomDefaults.isICloudSyncEnabled() else { return }
+        MoshroomDefaults.setICloudSyncEnabled(on)
+        MoshroomDefaults.save()
+        // Turning it on is a full pass, secrets included: everything already on this device gets
+        // re-written into the iCloud Keychain, not just what gets saved from now on. Either way the
+        // mirror forgets the previous sync period, so nothing removed meanwhile reads as a deletion.
+        HostsCloudMirror.syncSettingDidChange(enabled: on)
+        _refreshHealth()
+      }
+
+      if _iCloudSyncOn && _iCloudAvailable {
+        // What the last pass saw, one line per kind. A single trailing paragraph of counts was
+        // unreadable; a row each reads like a receipt and has room to breathe.
+        if let status = _syncStatus {
+          ForEach(status.counts, id: \.label) { item in
+            HStack {
+              Text(item.label).foregroundColor(.secondary)
+              Spacer()
+              Text("\(item.count)").monospacedDigit()
+            }
+            .font(.subheadline)
+          }
+          HStack(alignment: .firstTextBaseline) {
+            Text("Last sync").foregroundColor(.secondary)
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+              if _isSyncing {
+                HStack(spacing: 6) { ProgressView(); Text("Syncing…") }
+              } else if let last = _lastSync {
+                Text(_agoLabel(last))
+              }
+              Text(status.state)
+            }
+            .multilineTextAlignment(.trailing)
+          }
+          .font(.subheadline)
+        } else if let summary = _syncSummary {
+          // Before the first structured pass (or an unavailable container): the plain sentence.
+          Text(summary).font(.subheadline).foregroundColor(.secondary)
+        }
+
+        if let health = _health, !health.isEmpty {
+          HStack {
+            Text("Secrets").foregroundColor(.secondary)
+            Spacer()
+            Text(health.label).monospacedDigit()
+          }
+          .font(.subheadline)
+        }
+
+        if let health = _health, health.incompleteKeys > 0 {
+          // The one state a user cannot diagnose alone: the record travelled, the private half did
+          // not. Named here, in the sync section, because that is where they come looking.
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+              Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+              Text(health.incompleteKeys == 1
+                   ? "1 key is waiting for its private half"
+                   : "\(health.incompleteKeys) keys are waiting for their private half")
+            }
+            Text(Moshsync.incompleteKeysHint)
+              .font(.footnote)
+              .foregroundColor(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .font(.subheadline)
+        }
+
+        // Sync Now closes the section: the status above is what you read, this is what you press.
+        Button {
+          HostsCloudMirror.syncNow()
+        } label: {
+          HStack {
+            Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
+              .foregroundColor(.primary)
+            Spacer()
+            if _isSyncing { ProgressView() }
+          }
+        }
+        .disabled(_isSyncing)
+      }
+    } header: {
+      Text(Category.sync.rawValue)
+    } footer: {
+      Text(_iCloudAvailable
+           ? "Includes existing hosts, snippets, keys, passwords and 2FA codes. Secure Enclave keys stay on this device.\n\nTurning sync off stops new items. Secrets already in iCloud Keychain still update or delete across all your devices."
+           : "Sign in to iCloud to sync your hosts, keys, snippets, passwords and 2FA codes across your devices.")
+    }
+  }
+
+  private var helpSection: some View {
+    Section {
+      Button(action: onWelcomeTour) {
+        Label("Welcome Tour", systemImage: "sparkles")
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+      }
+      .moshCatalystPlainButtons()
+      .accessibilityIdentifier("settings.welcome-tour")
+      RowWithStoryBoardId(content: {
+        HStack {
+          Label("About", systemImage: "questionmark.circle")
+          Spacer()
+          Text(_moshroomVersion).foregroundColor(.secondary)
+        }
+      }, storyBoardId: "MoshAboutViewController")
+
+      Row {
+        Label("Support", systemImage: "book")
+      } details: {
+        SupportView()
+      }
+
+      ShareLink(item: MoshLog.fileURL) {
+        Label("Export Logs", systemImage: "square.and.arrow.up")
+      }
+    } header: {
+      Text(Category.help.rawValue)
+    } footer: {
+      Text("Export diagnostic logs to troubleshoot a connection. Review the file before sharing it.")
+    }
+  }
+
+  private func refreshSyncStatus() {
+    guard !MoshroomStoreCaptureMode.enabled else { return }
+    _isSyncing = HostsCloudMirror.isSyncing
+    _lastSync = HostsCloudMirror.lastSyncDate
+    _syncSummary = HostsCloudMirror.lastSyncSummary
+    _syncStatus = HostsCloudMirror.lastSyncStatus
+    _now = Date()
+    _refreshHealth()
+  }
+
   private func _refreshHealth() {
     _health = MoshroomDefaults.isICloudSyncEnabled() ? Moshsync.health() : nil
   }

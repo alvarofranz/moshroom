@@ -145,11 +145,11 @@ final class MoshifySession {
 
   // Recursive scan of the library folder for audio files, depth-capped, dotfiles skipped,
   // symlinks resolved (see listRecursive), one directory at a time.
-  func scan(folder: String, completion: @escaping (Result<ScanResult, Error>) -> Void) {
+  func scan(host: String, folder: String, completion: @escaping (Result<ScanResult, Error>) -> Void) {
     start()
     enqueue(Op(kind: .scan, priority: .user, retryOnReconnect: true, remotePath: nil, describe: "scan",
                make: { root, ctx in
-      let state = ScanState(alive: ctx.alive)
+      let state = ScanState(host: host, alive: ctx.alive)
       return Self.listRecursive(root: root, base: folder, depth: Moshify.scanDepth, state: state)
         .sink(receiveCompletion: { c in
           if case .failure(let e) = c { ctx.done(e) }
@@ -265,7 +265,7 @@ final class MoshifySession {
         completion(.unplayable(error))
       case .success(let playable):
         do {
-          try? fm.removeItem(at: destination)
+          // Never overwrite a file the user added in Files during the download.
           try fm.moveItem(at: playable, to: destination)
           try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                                 ofItemAtPath: destination.path)
@@ -537,7 +537,11 @@ final class MoshifySession {
     var canonical = Set<String>()
     var incomplete = false
     let alive: () -> Void
-    init(alive: @escaping () -> Void) { self.alive = alive }
+    let host: String
+    init(host: String, alive: @escaping () -> Void) {
+      self.host = host
+      self.alive = alive
+    }
   }
 
   // A depth-capped, serial walk over the library folder. Skips dotfiles and any name containing "/"
@@ -577,7 +581,7 @@ final class MoshifySession {
           let ext = (name as NSString).pathExtension.lowercased()
           guard Moshify.audioExtensions.contains(ext) else { continue }
           let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-          tracks.append(MoshifyTrack(remotePath: base + "/" + name, fileName: name, size: size))
+          tracks.append(MoshifyTrack(host: state.host, remotePath: base + "/" + name, fileName: name, size: size))
         }
 
         var branches: [AnyPublisher<[MoshifyTrack], Error>] = subdirs.map { sub in
@@ -626,7 +630,7 @@ final class MoshifySession {
               Moshify.audioExtensions.contains((name as NSString).pathExtension.lowercased())
         else { return none }
         let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-        return Just([MoshifyTrack(remotePath: base + "/" + name, fileName: name, size: size)])
+        return Just([MoshifyTrack(host: state.host, remotePath: base + "/" + name, fileName: name, size: size)])
           .setFailureType(to: Error.self)
           .eraseToAnyPublisher()
       }

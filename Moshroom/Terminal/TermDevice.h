@@ -73,6 +73,7 @@
 @property id<TermDeviceDelegate> delegate;
 @property id<TermDeviceReadlineListener> readlineListener;
 @property (nonatomic) BOOL rawMode;
+@property (readonly) BOOL readingLine;
 @property (nonatomic) BOOL autoCR;
 @property (nonatomic) BOOL secureTextEntry;
 @property (nonatomic) BOOL shouldBlockFirstResponder;

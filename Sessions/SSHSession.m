@@ -231,7 +231,6 @@ static void kbd_callback(const char *name, int name_len,
   _options.connection_timeout = 10;
   
   struct addrinfo *addrs;
-  NSError *e = nil;
   
   // Obtain a list of all possible hosts for the name given.
   if ((addrs = [self resolve_host:_options.hostname port:_options.port]) == NULL) {
@@ -239,25 +238,35 @@ static void kbd_callback(const char *name, int name_len,
   }
   
   // Connect to any of the hosts provided and return the successful one.
-  struct sockaddr_storage hostaddr;
-  [self ssh_connect:_options.hostname addrs:addrs succ_addr:&hostaddr error:&e];
-  if (e != nil) {
-    return [self dieMsg:[NSString stringWithFormat:@"Could not connect to host: %@", [e localizedDescription]]];
+  _sock = -1;
+  NSError *failure = [self ssh_connect:_options.hostname addrs:addrs];
+  freeaddrinfo(addrs);
+  int result;
+  if (failure) {
+    result = [self dieMsg:[NSString stringWithFormat:@"Could not connect to host: %@", failure.localizedDescription]];
+  } else {
+    [self load_identity_files];
+    failure = [self ssh_login:_options.user];
+    result = failure ? [self dieMsg:failure.localizedDescription] : [self ssh_session_start];
   }
-  
-  // Login to the host through one of the possible identities
-  [self load_identity_files];
-  [self ssh_login:_identities to:(struct sockaddr *)&hostaddr port:_options.port user:_options.user timeout:_options.connection_timeout error:&e];
-  
-  if (e != nil) {
-    return [self dieMsg:[e localizedDescription]];
+  // Release the same resources on failed handshakes, refused logins and
+  // early channel exits as on an ordinary session end.
+  if (_session) {
+    void **handler = libssh2_session_abstract(_session);
+    if (*handler) {
+      CFRelease(*handler);
+      *handler = NULL;
+    }
+    if (_channel) libssh2_channel_free(_channel);
+    _channel = NULL;
+    libssh2_session_free(_session);
+    _session = NULL;
   }
-  
-  int exit_code = 0;
-  exit_code = [self ssh_session_start];
-  [self debugMsg:[NSString stringWithFormat:@"session finished with code %d", exit_code]];
-  
-  return exit_code;
+  if (_sock >= 0) {
+    close(_sock);
+    _sock = -1;
+  }
+  return result;
 }
 
 - (int)dieMsg:(NSString *)msg
@@ -335,10 +344,10 @@ static void kbd_callback(const char *name, int name_len,
   return res;
 }
 
-- (void)ssh_connect:(const char *)host addrs:(struct addrinfo *)aitop succ_addr:(struct sockaddr_storage *)hostaddr error:(NSError **)error
+- (NSError *)ssh_connect:(const char *)host addrs:(struct addrinfo *)aitop
 {
   struct addrinfo *ai;
-  char ntop[NI_MAXHOST], strport[NI_MAXSERV];
+  char ntop[NI_MAXHOST], strport[NI_MAXSERV] = {0};
   
   for (ai = aitop; ai; ai = ai->ai_next) {
     if (ai->ai_family != AF_INET && ai->ai_family != AF_INET6) {
@@ -357,8 +366,7 @@ static void kbd_callback(const char *name, int name_len,
     if (_sock < 0) {
       [self debugMsg:[NSString stringWithFormat:@"%s", strerror(errno)]];
       if (!ai->ai_next) {
-        *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"ssh: connect to host %s port %s: %s", host, strport, strerror(errno)] }];
-        return;
+        return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"ssh: connect to host %s port %s: %s", host, strport, strerror(errno)] }];
       }
       
       continue;
@@ -368,36 +376,34 @@ static void kbd_callback(const char *name, int name_len,
                     serv_addr:ai->ai_addr
                      addr_len:ai->ai_addrlen
                       timeout:&_options.connection_timeout] >= 0) {
-      // Successful connection. Save host address
-      memcpy(hostaddr, ai->ai_addr, ai->ai_addrlen);
       fprintf(_stream.out, "Connected to %s\n", ntop);
       break;
     } else {
       [self debugMsg:[NSString stringWithFormat:@"connect to host %s port %s: %s", ntop, strport, strerror(errno)]];
+      int savedError = errno;
+      close(_sock);
       _sock = -1;
+      errno = savedError;
     }
   }
-  
+
   if (_sock < 0) {
-    *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"ssh: connect to host %s port %s: %s", host, strport, strerror(errno)] }];
-    [self debugMsg:@"Could not establish a successful connection."];
-    return;
+    return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"ssh: connect to host %s port %s: %s", host, strport, strerror(errno)] }];
   }
   
   if (0 != [self ssh_set_session]) {
-    *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"Error establishing SSH session." }];
-    return;
+    return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"Error establishing SSH session." }];
   }
   
   if (!_options.disableHostKeyCheck) {
     if (![self verify_host:ntop]) {
-      *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"Host key verification failed." }];
+      return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"Host key verification failed." }];
     }
   } else {
     [self errMsg:@"@@@@@@ WARNING @@@@@@@@ --- Host Key check disabled."];
   }
   
-  return;
+  return nil;
 }
 
 - (int)ssh_set_session
@@ -407,7 +413,6 @@ static void kbd_callback(const char *name, int name_len,
   _session = libssh2_session_init();
   if (!_session) {
     [self debugMsg:@"Session init failed"];
-    // *error = [NSError errorWithDomain:@"bnk.sessions.sshwrapper" code:401 userInfo:@{NSLocalizedDescriptionKey : @"Create session failed"}];
     return -1;
   }
   //libssh2_trace(_session, LIBSSH2_TRACE_SOCKET);
@@ -433,12 +438,12 @@ static void kbd_callback(const char *name, int name_len,
   
   // Set object as handler
   void **handler = libssh2_session_abstract(_session);
-  *handler = CFBridgingRetain(self);
+  *handler = (__bridge_retained void *)self;
   
   return 0;
 }
 
-- (void)ssh_login:(NSArray *)ids to:(struct sockaddr *)addr port:(int)port user:(const char *)user timeout:(int)timeout error:(NSError **)error
+- (NSError *)ssh_login:(const char *)user
 {
   char *userauthlist = NULL;
   int auth_type = 0;
@@ -449,8 +454,7 @@ static void kbd_callback(const char *name, int name_len,
     
     if (!userauthlist) {
       if (libssh2_session_last_errno(_session) != LIBSSH2_ERROR_EAGAIN) {
-        *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"No userauth list" }];
-        return;
+        return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : @"No userauth list" }];
       } else {
         waitsocket(_sock, _session); /* now we wait */
       }
@@ -485,14 +489,13 @@ static void kbd_callback(const char *name, int name_len,
   }
   
   if (!succ) {
-    *error = [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"Permission denied (%s).", userauthlist] }];
-    return;
+    return [NSError errorWithDomain:@"blk.ssh.libssh2" code:-1 userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"Permission denied (%s).", userauthlist] }];
   }
   
-  return;
+  return nil;
 }
 
-- (int)ssh_login_password:(const char *)user password:(char *)password
+- (int)ssh_login_password:(const char *)user password:(const char *)password
 {
   int retries = 3;
   char *errmsg;
@@ -920,7 +923,7 @@ void trace(void* ptr, const char *mess, size_t size) {
   
   int numfds = 2;
   struct pollfd pfds[numfds];
-  ssize_t rc;
+  ssize_t rc = 0;
   char inputbuf[BUFSIZ];
   char streambuf[BUFSIZ];
 
@@ -1025,14 +1028,6 @@ void trace(void* ptr, const char *mess, size_t size) {
   while ((rc = libssh2_channel_close(_channel)) == LIBSSH2_ERROR_EAGAIN)
   waitsocket(_sock, _session);
   
-  CFRelease(*libssh2_session_abstract(_session));
-  libssh2_channel_free(_channel);
-  libssh2_session_free(_session);
-  _channel = NULL;
-  
-//  if (_tty_flag) {
-//  }
-  
   if (rc < 0) {
     return -1;
   }
@@ -1042,6 +1037,7 @@ void trace(void* ptr, const char *mess, size_t size) {
 
 - (void)sigwinch
 {
+  if (!_channel) return;
   libssh2_channel_request_pty_size(_channel,
 				   _device->win.ws_col,
 				   _device->win.ws_row);
@@ -1051,6 +1047,7 @@ void trace(void* ptr, const char *mess, size_t size) {
 {
   if (_stream.in) {
     fclose(_stream.in);
+    _stream.in = NULL;
   }
 }
 

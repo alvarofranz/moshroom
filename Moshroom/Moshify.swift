@@ -25,33 +25,35 @@
 // download-then-play over the app's own SFTP stack (no streaming, no server software), with a
 // ten-track prefetch window and an LRU cache the user can see in Files.app. The engine is a
 // singleton that outlives the tab page: switching tabs keeps the music playing, closing the tab
-// stops it. Background audio + lock-screen controls (play/pause + next; never previous or seek).
+// stops it. Lock-screen controls include play, pause, previous, next and seeking.
 //
 // This file holds the model, the constants and the cache. The SFTP worker lives in
 // MoshifySession.swift, the player in MoshifyEngine.swift and the UI in MoshifyViews.swift.
 
-import UIKit
-import Combine
-import AVFoundation
-import MediaPlayer
+import Foundation
 import CryptoKit
 
-import MoshroomConfig
-import MoshroomFiles
-import SSH
-
-// MARK: - Model
-
 struct MoshifyTrack: Equatable {
-  let remotePath: String     // absolute path on the host — THE identity
+  let host: String
+  let remotePath: String
   let fileName: String       // remote basename, extension included
   let size: UInt64
 
   var title: String { (fileName as NSString).deletingPathExtension }
   var ext: String { (fileName as NSString).pathExtension.lowercased() }
-  var cacheKey: String { Moshify.cacheKey(for: remotePath) }
+  let cacheKey: String
 
-  static func == (l: MoshifyTrack, r: MoshifyTrack) -> Bool { l.remotePath == r.remotePath }
+  init(host: String, remotePath: String, fileName: String, size: UInt64) {
+    self.host = host
+    self.remotePath = remotePath
+    self.fileName = fileName
+    self.size = size
+    cacheKey = Moshify.cacheKey(host: host, path: remotePath)
+  }
+
+  static func == (l: MoshifyTrack, r: MoshifyTrack) -> Bool {
+    l.host == r.host && l.remotePath == r.remotePath
+  }
 }
 
 enum MoshifyError: LocalizedError {
@@ -103,6 +105,16 @@ enum Moshify {
 
   static let scanDepth = 5
   static let prefetchWindow = 10
+
+  /// The visible track may be a pending download, ahead of the last playback window.
+  static func trackAfterSkipping(_ pending: MoshifyTrack, in tracks: [MoshifyTrack],
+                                 upcoming: [MoshifyTrack], shuffle: Bool) -> MoshifyTrack? {
+    guard tracks.count > 1 else { return nil }
+    if !shuffle, let index = tracks.firstIndex(of: pending) {
+      return tracks[(index + 1) % tracks.count]
+    }
+    return upcoming.first { $0 != pending && tracks.contains($0) } ?? tracks.first { $0 != pending }
+  }
 
   static let hostKey = "MoshroomMoshifyHost"
   static let folderKey = "MoshroomMoshifyFolder"
@@ -201,17 +213,9 @@ enum Moshify {
     return UInt64(min(max(gb == 0 ? 2 : gb, 1), 8)) * 1_000_000_000
   }
 
-  static func cacheKey(for remotePath: String) -> String {
-    Insecure.MD5.hash(data: Data(remotePath.utf8)).map { String(format: "%02x", $0) }.joined()
-  }
-
-  // Where the music lands: Documents/audio/<host> — user-visible in Files.app as
-  // Moshroom › audio › host, right beside Moshxplore's Documents/<host> downloads.
-  static func audioDirectory(host: String) -> URL {
-    let safe = host.replacingOccurrences(of: "/", with: "-")
-    return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("audio", isDirectory: true)
-      .appendingPathComponent(safe, isDirectory: true)
+  static func cacheKey(host: String, path: String) -> String {
+    // A path is unique only within its server. The separator cannot occur in a file name.
+    SHA256.hash(data: Data((host + "\0" + path).utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
   static var audioRootDirectory: URL {
@@ -258,20 +262,12 @@ extension Notification.Name {
 
 // MARK: - Cache + index
 
-/// ONE cache for all of Moshify, with ONE budget. The bytes live under `Documents/audio/<host>/`
-/// with their original basenames (a hash suffix only on a collision) because that folder is
-/// user-visible in Files.app; the index maps remotePath → which host, which local file, and the play
-/// history, and IT is the identity — the file name is presentation.
-///
-/// Global on purpose (2026-08-27): it used to be built per host while the index file was shared, so
-/// constructing the cache for host A dropped host B's entries and then deleted B's files as
-/// "orphans", and switching library wiped the previous host outright. Two libraries could never
-/// coexist and the space was thrown away instead of used. Now the Music Cache setting is a budget
-/// for EVERYTHING Moshify has downloaded, whichever host or tab it came from, and the only thing
-/// that frees space is least-recently-played eviction against that budget. Main-thread only.
+/// Shared budget, independent files and playback history for each host and path.
+/// The audio directory is visible in Files. Only indexed files belong to the cache.
 final class MoshifyCache {
-
-  static let shared = MoshifyCache()
+  static let shared = MoshifyCache(root: Moshify.audioRootDirectory, index: Moshify.indexFileURL)
+  private let root: URL
+  private let index: URL
 
   struct Entry: Codable {
     let remotePath: String
@@ -301,16 +297,23 @@ final class MoshifyCache {
   /// swept and the index is never overwritten until a later read succeeds.
   private var indexReadable = true
 
-  private init() {
+  init(root: URL, index: URL) {
+    self.root = root
+    self.index = index
     load()
     reconcile()
   }
 
-  private func directory(forHost host: String) -> URL { Moshify.audioDirectory(host: host) }
+  private func directory(forHost host: String) -> URL {
+    let name = host.replacingOccurrences(of: "/", with: "-")
+    let safe = ["", ".", ".."].contains(name) ? Moshify.cacheKey(host: host, path: "") : name
+    return root.appendingPathComponent(safe, isDirectory: true)
+  }
 
   /// Where an entry's bytes are, or nil for a pre-global entry with no host recorded.
   private func url(for entry: Entry) -> URL? {
-    guard let host = entry.host else { return nil }
+    guard let host = entry.host, !host.isEmpty,
+          !entry.fileName.contains("/"), !["", ".", ".."].contains(entry.fileName) else { return nil }
     return directory(forHost: host).appendingPathComponent(entry.fileName)
   }
 
@@ -323,30 +326,41 @@ final class MoshifyCache {
     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
     try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
                           ofItemAtPath: dir.path)
-    var root = Moshify.audioRootDirectory
+    var root = self.root
     var values = URLResourceValues()
     values.isExcludedFromBackup = true   // a media cache must not inflate the iCloud backup
     try? root.setResourceValues(values)
   }
 
   private func load() {
-    let url = Moshify.indexFileURL
+    let url = index
     guard FileManager.default.fileExists(atPath: url.path) else { return }
     guard let data = try? Data(contentsOf: url) else {
       indexReadable = false
       MoshLog.log("moshify", "cache index unreadable for now, leaving the disk alone")
       return
     }
-    entries = Self.decode(data)
+    guard let decoded = Self.decode(data) else {
+      indexReadable = false
+      return
+    }
+    entries = decoded
   }
 
-  /// One entry that no longer decodes costs that entry, not the whole cache.
-  private static func decode(_ data: Data) -> [String: Entry] {
+  /// Migrate old path-only keys from the stored host and path. File names,
+  /// playback statistics and existing media stay in place.
+  private static func decode(_ data: Data) -> [String: Entry]? {
     guard let rows = try? JSONDecoder().decode([String: LenientEntry].self, from: data) else {
-      MoshLog.log("moshify", "cache index did not decode")
-      return [:]
+      MoshLog.log("moshify", "cache index did not decode, preserving it")
+      return nil
     }
-    return rows.compactMapValues { $0.entry }
+    var decoded: [String: Entry] = [:]
+    for row in rows.values {
+      guard let entry = row.entry, let host = entry.host else { continue }
+      let key = Moshify.cacheKey(host: host, path: entry.remotePath)
+      decoded[key] = entry
+    }
+    return decoded
   }
 
   private struct LenientEntry: Decodable {
@@ -355,12 +369,12 @@ final class MoshifyCache {
   }
 
   private func save() {
-    let url = Moshify.indexFileURL
+    let url = index
     if !indexReadable {
       // Never clobber an index we could not read: fold it in first, or wait for the next chance.
       if FileManager.default.fileExists(atPath: url.path) {
-        guard let data = try? Data(contentsOf: url) else { return }
-        entries = Self.decode(data).merging(entries) { _, mine in mine }
+        guard let data = try? Data(contentsOf: url), let decoded = Self.decode(data) else { return }
+        entries = decoded.merging(entries) { _, mine in mine }
       }
       indexReadable = true
     }
@@ -370,42 +384,23 @@ final class MoshifyCache {
     try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
-  /// Make the index and the disk agree, across EVERY host: drop entries whose file vanished (the
-  /// user can delete from Files.app), delete files no entry claims (a stale run, or an index written
-  /// before the cache went global), re-stat sizes so the LRU maths is honest — and then hold the
-  /// budget, so lowering the Music Cache setting takes effect on the next launch.
+  /// Keep the index in sync with Files without sweeping unrecognized files or directories.
   private func reconcile() {
     guard indexReadable else { return }
     let fm = FileManager.default
     var keep: [String: Entry] = [:]
-    var referenced: [String: Set<String>] = [:]   // host → file names an entry claims
     for (key, var e) in entries {
-      guard let url = url(for: e), let host = e.host,
+      guard let url = url(for: e),
             let attrs = try? fm.attributesOfItem(atPath: url.path),
+            attrs[.type] as? FileAttributeType == .typeRegular,
             let size = attrs[.size] as? NSNumber
       else { continue }
       e.size = size.uint64Value
       keep[key] = e
-      referenced[host, default: []].insert(e.fileName)
     }
     let dropped = entries.count - keep.count
     entries = keep
 
-    // Sweep every host folder we have, not just the one in use.
-    let root = Moshify.audioRootDirectory
-    let hosts = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-    for host in hosts {
-      let dir = root.appendingPathComponent(host, isDirectory: true)
-      guard let onDisk = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
-      let claimed = referenced[host] ?? []
-      for name in onDisk where !claimed.contains(name) {
-        try? fm.removeItem(at: dir.appendingPathComponent(name))
-      }
-      // A host folder nothing refers to any more goes with it.
-      if (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true {
-        try? fm.removeItem(at: dir)
-      }
-    }
     save()
     if dropped > 0 { MoshLog.log("moshify", "cache reconcile dropped \(dropped) stale entries") }
     evict(toFit: Moshify.cacheCapBytes, protected: [])
@@ -422,28 +417,43 @@ final class MoshifyCache {
   // The local name a download should land under: the playable basename, or (on a collision with a
   // DIFFERENT track in the SAME host folder, landed or still on its way) the basename with a short
   // hash suffix, still readable in Files.app.
-  func localFileName(for track: MoshifyTrack, host: String) -> String {
+  private func localFileName(for track: MoshifyTrack) -> String {
     let key = track.cacheKey
-    if let e = entries[key], e.host == host { return e.fileName }
+    if let entry = entries[key] { return entry.fileName }
+    if let pending = reserved[key],
+       !FileManager.default.fileExists(atPath: directory(forHost: track.host).appendingPathComponent(pending.fileName).path) {
+      return pending.fileName
+    }
     let base = Moshify.playableFileName(track.fileName)
-    let taken = entries.contains { $0.key != key && $0.value.host == host && $0.value.fileName == base }
-      || reserved.contains { $0.key != key && $0.value.host == host && $0.value.fileName == base }
-    guard taken else { return base }
+    let directory = directory(forHost: track.host)
+    func taken(_ name: String) -> Bool {
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path)
+        || reserved.values.contains { $0.host == track.host && $0.fileName == name }
+    }
+    guard taken(base) else { return base }
     let stem = (base as NSString).deletingPathExtension
     let ext = (base as NSString).pathExtension
-    let suffix = String(key.prefix(4))
-    return ext.isEmpty ? "\(stem)-\(suffix)" : "\(stem)-\(suffix).\(ext)"
+    let suffix = String(key.prefix(8))
+    var index = 0
+    var name: String
+    repeat {
+      let number = index == 0 ? "" : "-\(index)"
+      name = "\(stem)-\(suffix)\(number)" + (ext.isEmpty ? "" : ".\(ext)")
+      index += 1
+    } while taken(name)
+    return name
   }
 
-  /// Where a download lands, with the name reserved until it does.
-  func destinationURL(for track: MoshifyTrack, host: String) -> URL {
+  func destinationURL(for track: MoshifyTrack) -> URL {
+    let host = track.host
     ensureDirectory(forHost: host)
-    let name = localFileName(for: track, host: host)
+    let name = localFileName(for: track)
     reserved[track.cacheKey] = (host, name)
     return directory(forHost: host).appendingPathComponent(name)
   }
 
-  func noteDownloaded(_ track: MoshifyTrack, at url: URL, host: String) {
+  func noteDownloaded(_ track: MoshifyTrack, at url: URL) {
+    let host = track.host
     reserved.removeValue(forKey: track.cacheKey)
     let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
     entries[track.cacheKey] = Entry(remotePath: track.remotePath,
@@ -459,7 +469,7 @@ final class MoshifyCache {
   /// The exact length, learned when the file plays (or is read locally). Written once; a track the
   /// user has never had on the device simply shows its size, never a guessed time.
   func noteDuration(_ seconds: TimeInterval, for track: MoshifyTrack) {
-    guard seconds > 0, var e = entries[track.cacheKey], e.duration != seconds else { return }
+    guard seconds.isFinite, seconds > 0, var e = entries[track.cacheKey], e.duration != seconds else { return }
     e.duration = seconds
     entries[track.cacheKey] = e
     save()
@@ -521,6 +531,6 @@ final class MoshifyCache {
     let protectedBytes = entries.reduce(UInt64(0)) { sum, kv in
       protected.contains(kv.key) ? sum + kv.value.size : sum
     }
-    return protectedBytes + planned + incoming <= cap
+    return protectedBytes <= cap && planned <= cap - protectedBytes && incoming <= cap - protectedBytes - planned
   }
 }

@@ -166,6 +166,8 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   /// An audio interruption (a call, Siri) is under way: nothing starts playing until it ends.
   private var interrupted = false
   private var upcoming: [MoshifyTrack] = []
+  private var history: [MoshifyTrack] = []
+  private var goingBackTo: MoshifyTrack?
   private var bag: [String] = []            // shuffle bag of cacheKeys — no repeats until dry
   private var consecutiveFailures = 0
   private var gapTask: UIBackgroundTaskIdentifier = .invalid
@@ -177,7 +179,8 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   private var libraryGeneration = 0
   /// Tracks whose length is being read off the server right now, so a list that scrolls back and
   /// forth asks once (see ensureDuration).
-  private var probing = Set<String>()
+  private var probed = Set<String>()
+  private var remoteDurations: [String: TimeInterval] = [:]
 
   private override init() {
     super.init()
@@ -205,6 +208,11 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     let handover = (ownerKey != owner)
     ownerKey = owner
     libraryGeneration += 1
+    probed.removeAll()
+    remoteDurations.removeAll()
+    history.removeAll()
+    bag.removeAll()
+    goingBackTo = nil
     // Whatever was playing in the last library is remembered BEFORE it stops, so coming back to
     // that library picks up where it was.
     noteResume()
@@ -225,7 +233,9 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   }
 
   /// What this track lasts, if the file has ever been on the device (see MoshifyCache.noteDuration).
-  func duration(of track: MoshifyTrack) -> TimeInterval? { cache.duration(of: track) }
+  func duration(of track: MoshifyTrack) -> TimeInterval? {
+    cache.duration(of: track) ?? remoteDurations[track.cacheKey]
+  }
 
   func refreshLibrary() {
     guard let host = Moshify.configuredHost, let folder = Moshify.configuredFolder else {
@@ -235,7 +245,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     state = .connecting
     let generation = libraryGeneration
     session.configure(hostAlias: host)
-    session.scan(folder: folder) { [weak self] result in
+    session.scan(host: host, folder: folder) { [weak self] result in
       guard let self, generation == self.libraryGeneration,
             Moshify.configuredHost == host, Moshify.configuredFolder == folder else { return }
       switch result {
@@ -250,7 +260,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
           // What a folder that would not list holds is unknown, not gone: keep its cached tracks.
           MoshLog.log("moshify", "library scan incomplete, cache left as it is")
         }
-        if let current = self.currentTrack, !found.contains(current) {
+        if scan.complete, let current = self.currentTrack, !found.contains(current) {
           self.stopPlayback()
           Moshify.clearResume(host: host, folder: folder)
         }
@@ -260,7 +270,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
         if self.currentTrack == nil, let remembered = Moshify.resume(host: host, folder: folder) {
           if let track = found.first(where: { $0.remotePath == remembered.remotePath }) {
             self.restore(track: track, from: remembered)
-          } else {
+          } else if scan.complete {
             Moshify.clearResume(host: host, folder: folder)
           }
         }
@@ -343,12 +353,54 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     }
   }
 
+  /// Seeking a paused, evicted track adjusts its saved position without starting a download.
+  @discardableResult
+  func seek(to seconds: TimeInterval) -> Bool {
+    guard ownerKey != nil, let track = currentTrack, seconds.isFinite, duration.isFinite, duration > 0 else { return false }
+    switch state {
+    case .playing, .paused: break
+    default: return false
+    }
+    let position = max(0, min(seconds, duration - 0.1))
+    if let player {
+      player.currentTime = position
+    } else {
+      pendingSeek = (track, position, duration)
+    }
+    noteResume()
+    updateNowPlaying()
+    NotificationCenter.default.post(name: .moshifyProgressDidChange, object: nil)
+    return true
+  }
+
+  /// First press restarts a track in progress. At the start follow actual playback
+  /// history (including shuffle) before falling back to the library order.
+  @discardableResult
+  func previous() -> Bool {
+    guard ownerKey != nil, let index = currentIndex else { return false }
+    switch state {
+    case .playing, .paused: break
+    default: return false
+    }
+    if elapsed > 3 { return seek(to: 0) }
+    history.removeAll { !tracks.contains($0) }
+    guard let target = history.last ?? (index > 0 ? tracks[index - 1] : nil) else { return seek(to: 0) }
+    goingBackTo = target
+    consecutiveFailures = 0
+    startOrFetch(track: target)
+    return true
+  }
+
   func next() {
     guard ownerKey != nil, !tracks.isEmpty else { return }
     intendsToPlay = true
-    // Skipping a track that is still on its way: the window was decided when the last track began
-    // and still starts with it, so step past it instead of asking for it again.
-    if case .downloading(let t, _) = state { upcoming.removeAll { $0 == t } }
+    if case .downloading(let pending, _) = state {
+      guard let target = Moshify.trackAfterSkipping(pending, in: tracks, upcoming: upcoming,
+                                                   shuffle: shuffle) else { return }
+      upcoming.removeAll { $0 == pending }
+      startOrFetch(track: target)
+      return
+    }
     advance()
   }
 
@@ -363,8 +415,12 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
         advance()
       }
     }
+    let generation = libraryGeneration
     session.delete(remotePath: track.remotePath) { [weak self] result in
-      guard let self else { return }
+      guard let self, self.libraryGeneration == generation else {
+        completion("The library changed. Refresh the original library to check this file.")
+        return
+      }
       switch result {
       case .success:
         self.cache.remove(track)
@@ -392,6 +448,10 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     noteResume()
     ownerKey = nil
     libraryGeneration += 1
+    probed.removeAll()
+    remoteDurations.removeAll()
+    history.removeAll()
+    goingBackTo = nil
     stopPlayback()
     hasPlayed = false
     session.stop()
@@ -413,12 +473,15 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   // MARK: playback internals
 
   private func startOrFetch(track: MoshifyTrack) {
+    if goingBackTo != track { goingBackTo = nil }
     if let url = cache.localURL(for: track) {
       startPlayback(track: track, url: url)
       return
     }
     // The host owns the folder the bytes land in, so a download cannot start without knowing it.
-    guard let host = Moshify.configuredHost else { return }
+    guard track.host == Moshify.configuredHost else { return }
+    player?.pause()
+    updateNowPlaying()
     state = .downloading(track, 0)
     // The track on its way is where the music is now; a tab closed during the fetch resumes on it.
     // A remembered position for another track is void from here (elapsed/duration must not show it).
@@ -428,27 +491,29 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     }
     beginGapTaskIfNeeded()
     session.cancelForFetch(of: track.remotePath)
-    let destination = cache.destinationURL(for: track, host: host)
+    let destination = cache.destinationURL(for: track)
+    let generation = libraryGeneration
     session.download(track: track, to: destination, priority: .user, progress: { [weak self] frac in
-      guard let self, case .downloading(let t, _) = self.state, t == track else { return }
+      guard let self, self.libraryGeneration == generation, case .downloading(let t, _) = self.state, t == track else { return }
       self.state = .downloading(track, frac)
       self.postProgressThrottled()
     }, completion: { [weak self] result in
-      self?.fetchDidFinish(track, host: host, result: result)
+      guard let self, self.libraryGeneration == generation else { return }
+      self.fetchDidFinish(track, result: result)
     })
   }
 
   /// A download ended, user or prefetch alike. The file is indexed whatever happened meanwhile, but
   /// it only starts playing if it is still the track the player is waiting for: the user may have
   /// tapped another one, and a late answer must never take the speaker from it.
-  private func fetchDidFinish(_ track: MoshifyTrack, host: String, result: Result<URL, Error>) {
+  private func fetchDidFinish(_ track: MoshifyTrack, result: Result<URL, Error>) {
     let awaited: Bool = {
       if case .downloading(let t, _) = state { return t == track }
       return false
     }()
     switch result {
     case .success(let url):
-      noteLanded(track, at: url, host: host)
+      noteLanded(track, at: url)
       NotificationCenter.default.post(name: .moshifyLibraryDidChange, object: nil)
       if awaited { startPlayback(track: track, url: url) }
     case .failure(let e):
@@ -465,10 +530,17 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     do {
       let p = try AVAudioPlayer(contentsOf: url)
       p.delegate = self
-      if let seek = pendingSeek, seek.track == track, seek.position < p.duration - 1 {
+      if let seek = pendingSeek, seek.track == track, seek.position < p.duration {
         p.currentTime = seek.position
       }
       pendingSeek = nil
+      if goingBackTo == track {
+        if history.last == track { history.removeLast() }
+      } else if let currentTrack, currentTrack != track {
+        history.append(currentTrack)
+        if history.count > 100 { history.removeFirst() }
+      }
+      goingBackTo = nil
       player = p
       currentTrack = track
       hasPlayed = true
@@ -525,7 +597,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    guard intendsToPlay else { return }
+    guard player === self.player, intendsToPlay, case .playing = state else { return }
     advance()
   }
 
@@ -538,7 +610,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     session.cancelPrefetches()
     let previous = upcoming
     upcoming = []
-    guard tracks.count > 1, let host = Moshify.configuredHost else { return }
+    guard tracks.count > 1, Moshify.configuredHost != nil else { return }
     let want = min(Moshify.prefetchWindow, tracks.count - 1)
     if shuffle {
       var taken = Set<String>()
@@ -585,26 +657,27 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
         break
       }
       planned += track.size
-      let destination = cache.destinationURL(for: track, host: host)
+      let destination = cache.destinationURL(for: track)
+      let generation = libraryGeneration
       session.download(track: track, to: destination, priority: .prefetch, progress: { _ in },
                        completion: { [weak self] result in
-        self?.fetchDidFinish(track, host: host, result: result)
+        guard let self, self.libraryGeneration == generation else { return }
+        self.fetchDidFinish(track, result: result)
       })
     }
     evictAroundWindow()
   }
 
-  /// Learn how long a track is WITHOUT having it on the device: a small header read over the SFTP
-  /// connection already open (see MoshifySession.probeDuration). Called for the rows the user can
-  /// actually see, so a thousand-track library costs nothing until it is looked at, and the answer is
-  /// remembered in the index for good.
+  /// A duration probe is useful even for an uncached track. Keep that
+  /// metadata in memory, and never retry it on every table reload.
   func ensureDuration(for track: MoshifyTrack) {
-    guard cache.duration(of: track) == nil, !probing.contains(track.cacheKey) else { return }
-    probing.insert(track.cacheKey)
+    guard track.host == Moshify.configuredHost, duration(of: track) == nil,
+          probed.insert(track.cacheKey).inserted else { return }
+    let generation = libraryGeneration
     session.probeDuration(track: track) { [weak self] seconds in
-      guard let self else { return }
-      self.probing.remove(track.cacheKey)
-      guard let seconds else { return }
+      guard let self, self.libraryGeneration == generation else { return }
+      guard let seconds, seconds.isFinite, seconds > 0 else { return }
+      self.remoteDurations[track.cacheKey] = seconds
       self.cache.noteDuration(seconds, for: track)
       NotificationCenter.default.post(name: .moshifyLibraryDidChange, object: nil)
     }
@@ -612,8 +685,8 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
 
   /// A track's bytes are here: index it, learn its length, and hold the budget. The same three steps
   /// whether the user tapped it or the prefetch window brought it in.
-  private func noteLanded(_ track: MoshifyTrack, at url: URL, host: String) {
-    cache.noteDownloaded(track, at: url, host: host)
+  private func noteLanded(_ track: MoshifyTrack, at url: URL) {
+    cache.noteDownloaded(track, at: url)
     noteDurationOfLocalFile(at: url, for: track)
     evictAroundWindow()
   }
@@ -623,10 +696,11 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
   /// read its length is cheap but not free.
   private func noteDurationOfLocalFile(at url: URL, for track: MoshifyTrack) {
     guard cache.duration(of: track) == nil else { return }
+    let generation = libraryGeneration
     DispatchQueue.global(qos: .utility).async { [weak self] in
       guard let seconds = MoshifyTranscoder.duration(of: url) else { return }
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, self.libraryGeneration == generation else { return }
         self.cache.noteDuration(seconds, for: track)
         NotificationCenter.default.post(name: .moshifyLibraryDidChange, object: nil)
       }
@@ -732,7 +806,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     let duration: TimeInterval
     if let explicitPosition {
       position = explicitPosition
-      duration = cache.duration(of: track) ?? 0
+      duration = self.duration(of: track) ?? 0
     } else if fetching != nil, explicit == nil {
       // Mid-fetch: the remembered seek if this is the resumed track, else its start.
       if let seek = pendingSeek, seek.track == track {
@@ -740,7 +814,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
         duration = seek.duration
       } else {
         position = 0
-        duration = cache.duration(of: track) ?? 0
+        duration = self.duration(of: track) ?? 0
       }
     } else if let p = player {
       position = p.currentTime
@@ -750,7 +824,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
       duration = seek.duration
     } else {
       position = 0
-      duration = cache.duration(of: track) ?? 0
+      duration = self.duration(of: track) ?? 0
     }
     Moshify.noteResume(.init(host: host, folder: folder, remotePath: track.remotePath,
                              position: position, duration: duration))
@@ -784,7 +858,7 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     pendingSeek = (track, remembered.position, remembered.duration)
     if let url = cache.localURL(for: track), let p = try? AVAudioPlayer(contentsOf: url) {
       p.delegate = self
-      if remembered.position < p.duration - 1 { p.currentTime = remembered.position }
+      if remembered.position >= 0, remembered.position < p.duration { p.currentTime = remembered.position }
       player = p
       pendingSeek = nil
       cache.noteDuration(p.duration, for: track)
@@ -820,7 +894,11 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
     let center = MPRemoteCommandCenter.shared()
     func add(_ command: MPRemoteCommand,
              _ handler: @escaping (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus) {
-      remoteTargets.append((command, command.addTarget(handler: handler)))
+      let target = command.addTarget { event in
+        if Thread.isMainThread { return handler(event) }
+        return DispatchQueue.main.sync { handler(event) }
+      }
+      remoteTargets.append((command, target))
     }
     add(center.playCommand) { [weak self] _ in
       guard let self, case .paused = self.state else { return .commandFailed }
@@ -842,9 +920,15 @@ final class MoshifyEngine: NSObject, AVAudioPlayerDelegate {
       self.next()
       return .success
     }
-    // No previous, no seek, no skip: the lock screen must not render controls we don't have.
-    center.previousTrackCommand.isEnabled = false
-    center.changePlaybackPositionCommand.isEnabled = false
+    add(center.previousTrackCommand) { [weak self] _ in
+      self?.previous() == true ? .success : .commandFailed
+    }
+    add(center.changePlaybackPositionCommand) { [weak self] event in
+      guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+      return self?.seek(to: event.positionTime) == true ? .success : .commandFailed
+    }
+    center.previousTrackCommand.isEnabled = true
+    center.changePlaybackPositionCommand.isEnabled = true
     center.skipForwardCommand.isEnabled = false
     center.skipBackwardCommand.isEnabled = false
     center.seekForwardCommand.isEnabled = false

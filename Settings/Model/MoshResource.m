@@ -201,16 +201,16 @@ static char customKey;
   NSURL *filePath = [self.customResourcesLocation URLByAppendingPathComponent:fileName];
   [[NSFileManager defaultManager] createDirectoryAtURL:self.customResourcesLocation withIntermediateDirectories:YES attributes:nil error:nil];
 
-  [content writeToURL:filePath options:NSDataWritingAtomic error:error];
-
-  if (*error) {
-    return nil;
-  }
+  if (![content writeToURL:filePath options:NSDataWritingAtomic error:error]) return nil;
 
   MoshResource *res = [[self alloc] initWithName:name andFileName:fileName onURL:self.customResourcesLocation];
   [self.customResources addObject:res];
-
-  [self saveAll];
+  if (![self saveAll]) {
+    [self.customResources removeObjectIdenticalTo:res];
+    [[NSFileManager defaultManager] removeItemAtURL:filePath error:nil];
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil];
+    return nil;
+  }
   return res;
 }
 

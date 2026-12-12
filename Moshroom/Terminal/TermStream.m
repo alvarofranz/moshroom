@@ -22,6 +22,18 @@
 ////////////////////////////////////////////////////////////////////////////////
 
 #import "TermStream.h"
+#include <unistd.h>
+
+static FILE *duplicateFile(FILE *source, const char *mode) {
+  if (!source) return NULL;
+  int original = fileno(source);
+  if (original < 0) return NULL;
+  int copy = dup(original);
+  if (copy < 0) return NULL;
+  FILE *file = fdopen(copy, mode);
+  if (!file) close(copy);
+  return file;
+}
 
 @implementation TermStream
 
@@ -43,7 +55,7 @@
 // We are not a TTY, but the closest is to read directly from stdin as we offer it, without
 // intermediaries (except the terminal itself).
 - (FILE*)openTTY {
-  return fdopen(dup(fileno(_in)), "rb");
+  return duplicateFile(_in, "rb");
 }
 
 
@@ -54,10 +66,13 @@
     return dupe;
   }
 
-  dupe.in = fdopen(dup(fileno(_in)), "rb");
-  // If there is no underlying descriptor (writing to the WV), then duplicate the fterm.
-  dupe.out = fdopen(dup(fileno(_out)), "wb");
-  dupe.err = fdopen(dup(fileno(_err)), "wb");
+  dupe.in = duplicateFile(_in, "rb");
+  dupe.out = duplicateFile(_out, "wb");
+  dupe.err = duplicateFile(_err, "wb");
+  if (!dupe.in || !dupe.out || !dupe.err) {
+    [dupe close];
+    return dupe;
+  }
   setvbuf(dupe.out, NULL, _IONBF, 0);
   setvbuf(dupe.err, NULL, _IONBF, 0);
   setvbuf(dupe.in, NULL, _IONBF, 0);

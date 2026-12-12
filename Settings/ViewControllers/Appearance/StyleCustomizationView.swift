@@ -24,7 +24,7 @@
 import SwiftUI
 
 struct StyleCustomizationView: View {
-  @EnvironmentObject private var nav: Nav
+  @Environment(\.verticalSizeClass) private var verticalSize
   @ObservedObject private var store = TerminalStyleStore.shared
 
   @State private var editingStyle: TerminalStyle = TerminalStyle.makeBuiltInDefault()
@@ -37,9 +37,9 @@ struct StyleCustomizationView: View {
     VStack(spacing: 0) {
       // -- Pinned Preview --
       TerminalPreviewCell(style: editingStyle, revision: previewRevision)
-        .frame(height: 200)
+        .frame(height: verticalSize == .compact ? 82 : 174)
 
-      Text("Configuration will be applied to new terminal sessions.")
+      Text("Changes apply to new terminal sessions.")
         .font(.footnote)
         .foregroundColor(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,14 +69,10 @@ struct StyleCustomizationView: View {
             deleteThemes(at: offsets)
           }
 
-          Button {
-            pushStoryboardController("MoshThemeCreateViewController")
-          } label: {
-            HStack {
-              Text("Add a new theme")
-              Spacer()
-              Chevron()
-            }
+          Row {
+            Label("Add a theme", systemImage: "plus.circle")
+          } details: {
+            StyleImportView(kind: .theme)
           }
         }
 
@@ -101,14 +97,10 @@ struct StyleCustomizationView: View {
             deleteFonts(at: offsets)
           }
 
-          Button {
-            pushStoryboardController("MoshFontCreateViewController")
-          } label: {
-            HStack {
-              Text("Add a new font")
-              Spacer()
-              Chevron()
-            }
+          Row {
+            Label("Add a font", systemImage: "plus.circle")
+          } details: {
+            StyleImportView(kind: .font)
           }
         }
 
@@ -121,7 +113,9 @@ struct StyleCustomizationView: View {
               .foregroundColor(.secondary)
             Stepper("", value: $editingStyle.fontSize, in: 1...100, step: 1)
               .labelsHidden()
-              .onChange(of: editingStyle.fontSize) { _ in applyToPreview() }
+              .accessibilityLabel("Font size")
+              .accessibilityValue("\(Int(editingStyle.fontSize)) pixels")
+              .onChange(of: editingStyle.fontSize) { applyToPreview() }
           }
 
           HStack {
@@ -135,22 +129,22 @@ struct StyleCustomizationView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .onChange(of: editingStyle.boldMode) { _ in applyToPreview() }
+            .onChange(of: editingStyle.boldMode) { applyToPreview() }
           }
 
           Toggle("Bold as Bright", isOn: $editingStyle.boldAsBright)
-            .onChange(of: editingStyle.boldAsBright) { _ in applyToPreview() }
+            .onChange(of: editingStyle.boldAsBright) { applyToPreview() }
 
           Toggle("Cursor Blink", isOn: $editingStyle.cursorBlink)
-            .onChange(of: editingStyle.cursorBlink) { _ in applyToPreview() }
+            .onChange(of: editingStyle.cursorBlink) { applyToPreview() }
         } footer: {
-          Text("Enable Bold controls whether bold text renders with a heavier font (Auto lets the theme decide). Bold as Bright additionally draws bold text in the bright color variants, the way classic terminals did it. Cursor Blink is just that: a blinking or steady block cursor.")
+          Text("Auto follows the theme’s bold setting. Bold as Bright also uses brighter colors for bold text.")
         }
       }
       .listStyle(.insetGrouped)
       .moshReadableWidth()
     }
-    .moshHubChromeBack(title: "Style")
+    .moshHubChromeBack(title: "Theme & Font")
     .onAppear {
       if !isLoaded {
         ensureEditableStyle()
@@ -221,12 +215,128 @@ struct StyleCustomizationView: View {
     reloadResources()
   }
 
-  // MARK: - Navigation
+}
 
-  private func pushStoryboardController(_ identifier: String) {
-    let storyboard = UIStoryboard(name: "Settings", bundle: nil)
-    let vc = storyboard.instantiateViewController(withIdentifier: identifier)
-    nav.navController.pushViewController(vc, animated: true)
+// Each form owns its task. Closing one window must never cancel an import in another.
+struct StyleImportView: View {
+  enum Kind {
+    case font, theme
+    var fileExtension: String { self == .font ? "css" : "js" }
+    var resource: MoshResource.Type { self == .font ? MoshFont.self : MoshTheme.self }
+    var types: Set<String> {
+      self == .font ? ["text/css", "text/plain"] : ["application/javascript", "text/javascript", "text/plain"]
+    }
+  }
+
+  let kind: Kind
+  @EnvironmentObject private var nav: Nav
+  @State private var name = ""
+  @State private var address = ""
+  @State private var content: Data?
+  @State private var download: Task<Void, Never>?
+  @State private var problem = ""
+
+  private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var source: URL? {
+    guard var url = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+          let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+          let host = url.host, !host.isEmpty else { return nil }
+    if host.lowercased() == "github.com" {
+      url.percentEncodedPath = url.percentEncodedPath.replacingOccurrences(of: "/blob/", with: "/raw/")
+    }
+    guard let result = url.url, result.pathExtension.lowercased() == kind.fileExtension else { return nil }
+    return result
+  }
+
+  var body: some View {
+    Form {
+      Section("Name") {
+        TextField(kind == .font ? "Font name" : "Theme name", text: $name)
+          .autocorrectionDisabled().accessibilityIdentifier("style.name")
+      }
+      Section {
+        TextField("https://example.com/style." + kind.fileExtension, text: $address)
+          .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+          .accessibilityLabel("File URL").accessibilityIdentifier("style.url")
+          .disabled(download != nil)
+          .onChange(of: address) {
+            content = nil
+            problem = ""
+          }
+        if download != nil {
+          HStack {
+            ProgressView()
+            Button("Cancel download", action: cancel)
+          }
+        } else if let content {
+          Label("Downloaded · \(ByteCountFormatter.string(fromByteCount: Int64(content.count), countStyle: .file))",
+                systemImage: "checkmark.circle.fill")
+        } else {
+          Button("Download") { if let source { fetch(source) } }
+            .disabled(source == nil)
+        }
+      } header: {
+        Text("File URL")
+      } footer: {
+        Text(kind == .font ? "Use a .css file that defines the font." : "Use a .js terminal theme from a source you trust.")
+      }
+      if !problem.isEmpty {
+        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.primary)
+      }
+    }
+    .frame(maxWidth: 720).frame(maxWidth: .infinity)
+    .moshHubChromeBack(title: kind == .font ? "Add a font" : "Add a theme") {
+      Button(action: save) { MoshNavLabel(title: "Save") }
+        .buttonStyle(.plain).moshCatalystPlainButtons()
+        .disabled(trimmedName.isEmpty || content == nil)
+    }
+    .onDisappear(perform: cancel)
+  }
+
+  private func cancel() {
+    download?.cancel()
+    download = nil
+  }
+
+  private func fetch(_ source: URL) {
+    problem = ""
+    download = Task { @MainActor in
+      defer { if !Task.isCancelled { download = nil } }
+      do {
+        let (file, response) = try await URLSession.shared.download(from: source)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+          problem = "The server didn’t return a file. Check the URL and try again."
+          return
+        }
+        guard kind.types.contains(response.mimeType ?? "") else {
+          problem = "Expected a .\(kind.fileExtension) file. Check that the link points to the file itself."
+          return
+        }
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        guard !bytes.isEmpty else {
+          problem = "The file is empty."
+          return
+        }
+        content = bytes
+      } catch {
+        if !Task.isCancelled { problem = error.localizedDescription }
+      }
+    }
+  }
+
+  private func save() {
+    guard let content, !trimmedName.isEmpty else { return }
+    guard kind.resource.withName(trimmedName) == nil else {
+      problem = "This name is already in use. Choose another name."
+      return
+    }
+    do {
+      _ = try kind.resource.save(trimmedName, withContent: content)
+      nav.navController.popViewController(animated: true)
+    } catch {
+      problem = error.localizedDescription
+    }
   }
 }
 

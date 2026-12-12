@@ -38,7 +38,7 @@ struct DefaultAgentSettingsView: View {
     List {
       if let binding = Binding<MoshAgentSettings>($agentSettings) {
         AgentSettingsOptions(agentSettings: binding, enabled: true)
-          .onChange(of: agentSettings!) { new in
+          .onChange(of: binding.wrappedValue) { _, new in
             do {
               try SSHDefaultAgent.setSettings(new)
             } catch {
@@ -91,12 +91,12 @@ struct AgentSettingsOptions: View {
 
   var body: some View {
     FieldAgentSettingsPrompt(value: $prompt, enabled: enabled)
-      .onChange(of: prompt) { newPrompt in
+      .onChange(of: prompt) { _, newPrompt in
         self.agentSettings = MoshAgentSettings(prompt: newPrompt, keys: keys)
       }
     if prompt != .Deny {
       FieldAgentSettingsKeys(value: $keys, enabled: enabled)
-        .onChange(of: keys) { newKeys in
+        .onChange(of: keys) { _, newKeys in
           self.agentSettings = MoshAgentSettings(prompt: prompt, keys: newKeys)
         }
     }

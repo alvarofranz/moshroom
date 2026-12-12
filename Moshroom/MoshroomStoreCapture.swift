@@ -31,6 +31,7 @@ final class MoshroomStoreCaptureController: UIViewController {
     overrideUserInterfaceStyle = .dark
     view.backgroundColor = .moshroomBackground
     view.accessibilityIdentifier = "store.capture." + sceneName
+    if ["settings", "player", "vault", "font", "theme"].contains(sceneName) || sceneName.hasPrefix("tour-") { return }
     if sceneName == "composer" || sceneName == "tools" || sceneName == "typing" { return }
     let area = installChrome(terminal: sceneName == "terminal")
     if sceneName == "connect" {
@@ -74,9 +75,26 @@ final class MoshroomStoreCaptureController: UIViewController {
       embed(composer)
     } else if sceneName == "tools" {
       embed(MoshlauncherController())
-    } else if sceneName == "typing" {
+    } else if sceneName == "settings" {
+      let nav = UINavigationController()
+      nav.setViewControllers([SettingsHostingController.createSettings(nav: nav, onClose: {})], animated: false)
+      embed(nav)
+    } else if sceneName == "vault" {
+      embed(UIHostingController(rootView: MoshvaultRootView(onClose: {})))
+    } else if sceneName == "theme" || sceneName == "font" {
+      let nav = UINavigationController()
+      let kind: StyleImportView.Kind = sceneName == "font" ? .font : .theme
+      let controller = UIHostingController(rootView: NavView(navController: nav) {
+        StyleImportView(kind: kind)
+      })
+      nav.setNavigationBarHidden(true, animated: false)
+      nav.setViewControllers([controller], animated: false)
+      embed(nav)
+    } else if sceneName == "player" {
+      embed(MoshifyTabController())
+    } else if sceneName == "typing" || sceneName.hasPrefix("tour-") {
       let model = MoshtourModel(countHosts: { 0 })
-      model.step = 3
+      model.step = min(5, max(0, Int(sceneName.dropFirst(5)) ?? 3))
       embed(MoshtourController(model: model))
     }
   }

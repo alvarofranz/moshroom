@@ -73,7 +73,7 @@ public struct SnippetsListView: View {
                   .scaleEffect(CGSize(width: -1.0, height: 1), anchor: .center)
               }
             }
-            .onChange(of: self.model.selectedSnippetIdx) { newValue in
+            .onChange(of: self.model.selectedSnippetIdx) {
               if let snippet = self.model.currentSelection {
                 withAnimation {
                   value.scrollTo(snippet.id, anchor: .bottom)

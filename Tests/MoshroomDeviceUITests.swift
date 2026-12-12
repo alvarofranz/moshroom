@@ -130,20 +130,30 @@ final class MoshroomDeviceUITests: XCTestCase {
     if let contentSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize] }
     app.launch()
     XCUIDevice.shared.orientation = .portrait
-    XCTAssertTrue(app.staticTexts["tour.title"].waitForExistence(timeout: 30))
-    for page in 1...6 {
-      // The tour crossfades for 0.3 s. XCTest can report idle while SwiftUI's outgoing
-      // accessibility nodes still exist; measure the settled page, including large text.
-      Thread.sleep(forTimeInterval: 0.5)
+    let title = app.staticTexts["tour.title"]
+    XCTAssertTrue(title.waitForExistence(timeout: 30))
+    let pages = ["Open your first terminal", "One host, many projects", "Pick a connection",
+                 "Choose how to type", "Send files with your text", "Add your server"]
+    func waitForPage(_ label: String) {
+      let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: title)
+      XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 6), .completed, "Expected welcome page \(label)")
+    }
+    for (index, label) in pages.enumerated() {
+      // Check the page actually changed before repeating the accessibility audit.
+      waitForPage(label)
       if contentSize != nil {
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        capture.name = "tour-largest-text-\(page)"
+        capture.name = "tour-largest-text-\(index + 1)"
         capture.lifetime = .keepAlways
         add(capture)
       }
       try app.performAccessibilityAudit(for: [.dynamicType, .textClipped, .sufficientElementDescription])
-      if page < 6 { try tap("tour.next") }
+      if index + 1 < pages.count { try tap("tour.next") }
     }
+    try tap("tour.back")
+    waitForPage(pages[4])
+    try tap("tour.next")
+    waitForPage(pages[5])
   }
 
   func testStoreScreenshots() throws {
@@ -165,6 +175,41 @@ final class MoshroomDeviceUITests: XCTestCase {
       capture.name = "store-" + scene
       capture.lifetime = .keepAlways
       add(capture)
+      XCUIDevice.shared.press(.home)
+    }
+  }
+
+  // Keep the six store images independent from this layout regression suite.
+  // All screens here are read-only and use the development catalog.
+  func testResponsiveCatalog() throws {
+    for scene in ["player", "settings", "theme", "font", "vault", "connect", "tools"] {
+      app.launchArguments = ["-moshroom-store-capture", "-moshroom-tour-no-hosts"]
+      app.launchEnvironment = ["MOSHROOM_STORE_SCENE": scene]
+      app.launch()
+      XCTAssertTrue(app.otherElements["store.capture." + scene].waitForExistence(timeout: 30))
+      for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+        XCUIDevice.shared.orientation = orientation
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+          let frame = app.windows.firstMatch.frame
+          return frame.width > 0 && (frame.width > frame.height) == orientation.isLandscape
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 10), .completed)
+        if scene == "player" {
+          let position = app.sliders["music.position"]
+          XCTAssertTrue(position.waitForExistence(timeout: 5))
+          XCTAssertGreaterThan(position.frame.width, 72, "The playhead must have room to move")
+          XCTAssertTrue(app.windows.firstMatch.frame.contains(position.frame))
+        } else if scene == "settings" {
+          XCTAssertTrue(app.textFields["settings.search"].waitForExistence(timeout: 5))
+        } else if scene == "font" || scene == "theme" {
+          XCTAssertTrue(app.textFields["style.url"].waitForExistence(timeout: 5))
+          XCTAssertFalse(app.buttons["Save"].isEnabled)
+        }
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "layout-\(orientation == .portrait ? "portrait" : "landscape")-\(scene)"
+        image.lifetime = .keepAlways
+        add(image)
+      }
       XCUIDevice.shared.press(.home)
     }
   }

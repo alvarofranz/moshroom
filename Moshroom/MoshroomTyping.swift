@@ -16,10 +16,10 @@ enum MoshroomTypingMode: String, CaseIterable, Identifiable {
   }
   var detail: String {
     switch self {
-    case .composer: return "Write in a full-screen editor, then send with the paper plane or Ctrl+Return. Arrows, Esc and Ctrl keys still go straight to the terminal."
+    case .composer: return "Review your text before sending with Ctrl+Return or the send button. Esc and arrow keys go straight to the terminal."
     case .direct:
       #if targetEnvironment(macCatalyst)
-      return "Type straight into the terminal, like any desktop terminal. Open the composer whenever you need more room."
+      return "Type into the terminal. Open Composer for drafts and attachments."
       #else
       return "Type straight into the terminal. Without a keyboard attached, tap the terminal to bring up the on-screen keyboard."
       #endif

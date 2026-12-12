@@ -25,9 +25,7 @@
 #import "MoshFont.h"
 #import "UIDevice+DeviceName.h"
 #import "MoshroomPaths.h"
-#import "DeviceInfo.h"
 #import "Moshroom-Swift.h"
-#import "LayoutConstraintManager.h"
 #import <MoshroomConfig/XCConfig.h>
 #import <MoshroomConfig/MoshPubKey.h>
 
@@ -78,7 +76,6 @@ static void __mirrorICloudSyncFlag(BOOL enabled) {
   _cursorBlink = [coder decodeBoolForKey:@"cursorBlink"];
   _enableBold = [coder decodeIntegerForKey:@"enableBold"];
   _boldAsBright = [coder decodeBoolForKey:@"boldAsBright"];
-  _layoutMode = (MoshLayoutMode)[coder decodeIntegerForKey:@"layoutMode"];
   _disableCustomKeyboards = [coder decodeBoolForKey:@"disableCustomKeyboards"];
   _playSoundOnBell = [coder decodeBoolForKey:@"playSoundOnBell"];
   _notificationOnBellUnfocused = [coder decodeBoolForKey:@"notificationOnBellUnfocused"];
@@ -103,7 +100,6 @@ static void __mirrorICloudSyncFlag(BOOL enabled) {
   [encoder encodeBool:_cursorBlink forKey:@"cursorBlink"];
   [encoder encodeInteger:_enableBold forKey:@"enableBold"];
   [encoder encodeBool:_boldAsBright forKey:@"boldAsBright"];
-  [encoder encodeInteger:_layoutMode forKey:@"layoutMode"];
   [encoder encodeBool:_disableCustomKeyboards forKey:@"disableCustomKeyboards"];
   [encoder encodeBool:_playSoundOnBell forKey:@"playSoundOnBell"];
   [encoder encodeBool:_notificationOnBellUnfocused forKey:@"notificationOnBellUnfocused"];
@@ -182,10 +178,6 @@ static void __mirrorICloudSyncFlag(BOOL enabled) {
     } else {
       defaults = result;
     }
-  }
-  
-  if (defaults.layoutMode == MoshLayoutModeDefault) {
-    defaults.layoutMode = [LayoutConstraintManager deviceDefaultLayoutMode];
   }
 
   if (!defaults.fontName) {
@@ -299,11 +291,6 @@ static void __mirrorICloudSyncFlag(BOOL enabled) {
 + (NSString*)defaultUserName
 {
   return defaults.defaultUser;
-}
-
-+ (MoshLayoutMode)layoutMode
-{
-  return defaults.layoutMode;
 }
 
 + (BOOL)disableCustomKeyboards {

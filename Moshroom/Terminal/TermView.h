@@ -29,7 +29,6 @@
 @class TermDevice;
 @class TermInput;
 @class TermUIState;
-@class LayoutConstraintManager;
 
 extern NSString * TermViewReadyNotificationKey;
 // A program changed its terminal title (OSC 0/2) — posted with the TermView, so the tab pill and the
@@ -77,7 +76,6 @@ extern NSString * TermViewTitleDidChangeNotificationKey;
 @property (nonatomic) id<TermViewDeviceProtocol> device;
 @property (nonatomic, strong, nonnull) TermUIState *termUIState;
 
-@property (nonatomic, strong) LayoutConstraintManager *constraintManager;
 @property (nonatomic, readonly) BOOL isReady;
 @property (nonatomic) BOOL directCursor;
 /// The viewport sits at the live end of the transcript (nothing to catch up to). NO while the user

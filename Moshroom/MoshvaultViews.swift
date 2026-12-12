@@ -21,6 +21,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
+import Combine
 import SwiftUI
 
 // Moshvault UI — the credentials hub. Two tabs: Passwords (a personal password vault) and 2FA (a TOTP
@@ -114,7 +115,7 @@ struct MoshvaultRootView: View {
   // plain in-content chips, so taps land reliably on Mac (see the note on the state above).
   private var header: some View {
     ZStack {
-      Text("Moshvault")
+      Text("Vault")
         .font(.system(size: 17, weight: .semibold))
         .foregroundColor(.primary)
       HStack {
@@ -510,7 +511,7 @@ struct MoshvaultPasswordsView: View {
         MoshEmptyState(
           icon: "lock.rectangle.stack",
           title: "Your password vault",
-          message: "Keep your service logins here: service, username, email, password, notes and URL. They are stored in the keychain, and with iCloud sync on they follow your devices, end-to-end encrypted."
+          message: "Use + to add a login. Passwords are stored in Keychain. Turn on iCloud sync in Settings to use them on your other devices."
         )
       } else {
         MoshSearchList(query: $query, prompt: "Search passwords", showSearch: entries.count > 10, noMatches: filtered.isEmpty) {
@@ -546,11 +547,14 @@ struct MoshvaultPasswordsView: View {
       }
     }
     .onAppear(perform: reload)
-    .onChange(of: reloadTick) { _ in reload() }
+    .onChange(of: reloadTick) { reload() }
     .moshDeleteConfirmation($pendingDelete)
   }
 
-  private func reload() { entries = MoshVaultStore.shared.all() }
+  private func reload() {
+    guard !MoshroomStoreCaptureMode.enabled else { return }
+    entries = MoshVaultStore.shared.all()
+  }
 
   // A vault entry IS its keychain item — there is no copy of it anywhere else, and with sync on the
   // deletion travels to every device the moment it happens. A swipe alone was never enough for that.
@@ -711,11 +715,14 @@ struct MoshvaultTOTPView: View {
     }
     .onReceive(tick) { now = $0 }
     .onAppear(perform: reload)
-    .onChange(of: reloadTick) { _ in reload() }
+    .onChange(of: reloadTick) { reload() }
     .moshDeleteConfirmation($pendingDelete)
   }
 
-  private func reload() { accounts = MoshTOTPStore.shared.all() }
+  private func reload() {
+    guard !MoshroomStoreCaptureMode.enabled else { return }
+    accounts = MoshTOTPStore.shared.all()
+  }
 
   private func copyCode(_ account: MoshTOTPAccount) {
     // A code only lives ~30s; clear it from the clipboard fast so a stale one can't be pasted later.

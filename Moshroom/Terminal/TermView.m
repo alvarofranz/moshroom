@@ -27,7 +27,6 @@
 #import "MoshFont.h"
 #import "MoshTheme.h"
 #import "TermJS.h"
-#import "LayoutConstraintManager.h"
 #import <AVFoundation/AVFoundation.h>
 
 #import "Moshroom-Swift.h"
@@ -54,6 +53,7 @@ struct winsize __winSizeFromJSON(NSDictionary *json) {
   // Select-to-copy: gestures, handles, the copy pill and the clipboard (TerminalSelection.swift).
   TerminalSelectionController *_selection;
   
+  BOOL _webViewConstrained;
   BOOL _jsIsBusy;
   dispatch_queue_t _jsQueue;
   NSMutableString *_jsBuffer;
@@ -238,39 +238,26 @@ struct winsize __winSizeFromJSON(NSDictionary *json) {
   };
 }
 
-- (void)didMoveToSuperview {
-  [super didMoveToSuperview];
-  
-  // Setup constraints when view is added to superview (if not already done)
-  [self setupWebViewConstraints];
-}
-
 - (void)didMoveToWindow {
   [super didMoveToWindow];
-  
-  [self setupWebViewConstraints];
-}
+  if (!self.window || _webViewConstrained) return;
+  _webViewConstrained = YES;
 
-- (void)setupWebViewConstraints {
-  // Only setup if we haven't already set up constraints
-  if (self.constraintManager) {
-    return;
-  }
-  
-  if (!self.window) {
-    // Need a window to get keyboard layout guide
-    return;
-  }
-  
-  // Get current layout mode from stored termUIState
-  MoshLayoutMode layoutMode = MoshLayoutModeDefault;
-  if (self.termUIState) {
-    layoutMode = self.termUIState.layoutMode;
-  }
-  
-  self.constraintManager = [LayoutConstraintManager managerForView:_webView
-                                                        layoutMode:layoutMode
-                                                    keyboardGuide:self.keyboardLayoutGuide];
+  // SpaceController already reserves the safe area and the floating bars.
+  // Leave the glyphs a small margin, or use the external display's insets.
+  UIEdgeInsets inset = self.window.screen == UIScreen.mainScreen
+    ? UIEdgeInsetsMake(6, 6, 6, 6) : self.window.safeAreaInsets;
+  _webView.translatesAutoresizingMaskIntoConstraints = NO;
+  NSLayoutConstraint *keyboard = [_webView.bottomAnchor constraintEqualToAnchor:self.keyboardLayoutGuide.topAnchor];
+  keyboard.priority = UILayoutPriorityDefaultHigh;
+  [NSLayoutConstraint activateConstraints:@[
+    [_webView.topAnchor constraintEqualToAnchor:self.topAnchor constant:inset.top],
+    [_webView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:inset.left],
+    [_webView.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-inset.right],
+    [_webView.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-inset.bottom],
+    [_webView.heightAnchor constraintGreaterThanOrEqualToConstant:50],
+    keyboard
+  ]];
 }
 
 - (NSString *)title {

@@ -155,8 +155,8 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   ViewStream *_outStream;
   ViewStream *_errStream;
   
-  dispatch_semaphore_t _readlineSema;
-  NSString *_readlineResult;
+  void (^_receiveLine)(NSString *);
+  BOOL _closed;
   _Atomic(BOOL) _moshroomLocalShellPrompt;
 
   // A paste still on its way out through the page (see -sendBracketedPaste:submit:), and the input
@@ -205,6 +205,17 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
     _stream.in = fdopen(_pinput[0], "rb");
     _stream.out = fdopen(_poutput[1], "wb");
     _stream.err = fdopen(_perror[1], "wb");
+    if (!_stream.in || !_stream.out || !_stream.err) {
+      if (!_stream.in) close(_pinput[0]);
+      if (!_stream.out) close(_poutput[1]);
+      if (!_stream.err) close(_perror[1]);
+      close(_pinput[1]);
+      close(_poutput[0]);
+      close(_perror[0]);
+      [_stream close];
+      _pinput[0] = _pinput[1] = _poutput[0] = _poutput[1] = _perror[0] = _perror[1] = -1;
+      return self;
+    }
     setvbuf(_stream.out, NULL, _IONBF, 0);
     setvbuf(_stream.err, NULL, _IONBF, 0);
     setvbuf(_stream.in, NULL, _IONBF, 0);
@@ -261,17 +272,13 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   
   // Cook
   if ([input isEqualToString:ctrlC] || [input isEqualToString:ctrlD]) {
-    // [self closeReadline];
-
     [self _EOT];
-    //if (_readlineSema) {
     if ([input isEqualToString: ctrlC] && _stream.err) {
       fprintf(_stream.err, "^C\n");
     }
     if ([input isEqualToString: ctrlD] && _stream.err) {
       fprintf(_stream.err, "^D\n");
     }
-      //}
     // NOTE This should send specific signals instead of handling the control openly, but won't change for now.
     [self.readlineListener handleControl: input];
     return;
@@ -380,6 +387,9 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   _delegate = NULL;
   _readlineListener = NULL;
   @synchronized (self) {
+    if (_closed) return;
+    _closed = YES;
+    [self closeReadline];
     [_heldInput removeAllObjects];
   }
   
@@ -441,8 +451,14 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
 }
 
 - (void)prompt:(NSString *)prompt secure:(BOOL)secure shell:(BOOL)shell {
+  @synchronized (self) {
+    [self closeReadline];
+    if (!_closed) [self _showPrompt:prompt secure:secure shell:shell];
+  }
+}
+
+- (void)_showPrompt:(NSString *)prompt secure:(BOOL)secure shell:(BOOL)shell {
   _moshroomLocalShellPrompt = shell && !secure;
-  [self closeReadline];
 
   // Through the setter, so the page's carriage-return translation comes back with cooked mode. A
   // child that left without restoring raw mode (a parked mosh client leaves its thread before its
@@ -464,21 +480,36 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
   }
 }
 
+- (BOOL)readingLine {
+  @synchronized (self) {
+    return _receiveLine != nil;
+  }
+}
+
 - (NSString *)readline:(NSString *)prompt secure:(BOOL)secure {
-  [self prompt:prompt secure:secure shell:NO];
-  _readlineSema = dispatch_semaphore_create(0);
-  dispatch_semaphore_wait(_readlineSema, DISPATCH_TIME_FOREVER);
-  _readlineSema = nil;
-  NSString *line = _readlineResult;
-  _readlineResult = nil;
-  return line;
+  // Register before publishing the prompt. A fast submit or a closing tab
+  // must wake this exact caller, even if the next prompt has already started.
+  dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+  __block NSString *answer = nil;
+  @synchronized (self) {
+    if (_closed || !_stream.out) return nil;
+    [self closeReadline];
+    _receiveLine = ^(NSString *line) {
+      answer = line;
+      dispatch_semaphore_signal(ready);
+    };
+    [self _showPrompt:prompt secure:secure shell:NO];
+  }
+  dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+  return answer;
 }
 
 - (void)closeReadline {
-  if (_readlineSema) {
-    _readlineResult = nil;
-    dispatch_semaphore_signal(_readlineSema);
-    _readlineSema = nil;
+  @synchronized (self) {
+    if (_receiveLine) {
+      _receiveLine(nil);
+      _receiveLine = nil;
+    }
   }
 }
 
@@ -493,13 +524,19 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
     return;
   }
   close(_pinput[1]);
-  close(_pinput[0]);
+  if (_stream.in) fclose(_stream.in);
+  _stream.in = NULL;
   if (pipe(_pinput) != 0) {
     _pinput[0] = _pinput[1] = -1;
-    _stream.in = NULL;
     return;
   }
   _stream.in = fdopen(_pinput[0], "rb");
+  if (!_stream.in) {
+    close(_pinput[0]);
+    close(_pinput[1]);
+    _pinput[0] = _pinput[1] = -1;
+    return;
+  }
   setvbuf(_stream.in, NULL, _IONBF, 0);
 }
 
@@ -613,11 +650,13 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
 }
 
 - (void)onSubmit:(NSString *)line {
-  if (_readlineSema) {
-    _readlineResult = line;
-    dispatch_semaphore_signal(_readlineSema);
-    _readlineSema = nil;
-    return;
+  @synchronized (self) {
+    if (_closed) return;
+    if (_receiveLine) {
+      _receiveLine(line);
+      _receiveLine = nil;
+      return;
+    }
   }
   [_readlineListener lineSubmitted:line];
 }
@@ -644,7 +683,7 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
 
 - (void)viewSubmitLine:(NSString *)line {
   // Only the local shell, never readline authentication. Post before onSubmit can start a child.
-  if (_moshroomLocalShellPrompt && !_readlineSema && !self.rawMode && !self.secureTextEntry) {
+  if (_moshroomLocalShellPrompt && !self.readingLine && !self.rawMode && !self.secureTextEntry) {
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MoshroomLocalLineSubmitted"
                                                        object:self userInfo:@{@"line": line ?: @""}];
   }
@@ -683,7 +722,7 @@ static int __sizeOfIncompleteSequenceAtTheEnd(const char *buffer, size_t len) {
                                                                            message:message
                                                                     preferredStyle:UIAlertControllerStyleAlert];
   __weak UIAlertController *weakAlertController = alertController;
-  [alertController addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+  [alertController addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
     [weakAlertController dismissViewControllerAnimated:YES completion:nil];
   }]];
   

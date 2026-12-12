@@ -35,8 +35,8 @@
 // session lives on the host whatever happens to the app.
 //
 // Its life, in the order things happen:
-// - CONNECT: the user's own `tmux <host>` (Quick Connect types it) is the only connect that may prompt
-//   (unknown host key, password). Every other connect is the app's and is headless.
+// - CONNECT: only a user-initiated login or a deliberate retry after a refusal
+//   may ask for a password or host-key confirmation. Automatic attempts stay headless.
 // - REFILL: tmux sends nothing about the past on attach, so each attach is followed by a resync
 //   (TmuxResync): a full refill for an empty terminal, an overlap append for one that still shows
 //   what it showed when the connection went away.
@@ -87,12 +87,22 @@ import ios_system
   private var attached = false
   private var everAttached = false
   /// The first resync after an attach is done: pane output reaches the terminal.
-  private var live = false
+  // Only the session thread changes this flag. The composer checks it on the main queue.
+  private var _live = false
+  private var live: Bool {
+    get { lock.withLock { _live } }
+    set { lock.withLock { _live = newValue } }
+  }
+
+  @objc var moshroomReadyForInput: Bool {
+    lock.withLock { _live && !killRequested && !parkRequested && !reconnectRequested }
+  }
   private var resyncing = false
   private var pendingResync: ResyncKind?
   private var renderedPane: Int?
   /// Keys typed while nothing could take them, as they were written (never cut inside one).
   private var keyQueue: [[UInt8]] = []
+  private var firstQueuedAt: TimeInterval?
   private var keyQueueBytes = 0
   /// While a composer paste is on its way (see moshroomPaste), keys that arrive meanwhile wait here and
   /// follow it, in order, once its Enter has gone out. nil = nothing in flight.
@@ -106,16 +116,11 @@ import ios_system
   private var killing = false
   private var awaitingDevice = false
   private var sentSize: (Int, Int)?
-  private var resizeDue: Date?
+  private var resizeDue: TimeInterval?
   private var foreignSize = false
-  private var heartbeatSentAt: Date?
-  /// Bytes received when the outstanding question was asked: anything arriving since is an answer.
-  private var heartbeatBytes = 0
-  private var heartbeatTimeout: TimeInterval = 10
-  private var lastHeartbeatOK = Date()
-  private var lastTick = Date()
   private var waitingForRetry = false
-  private var retryNow = false
+  private var recovery = TmuxRecovery()
+  private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
   private var splitNoted = false
   private var pendingCommandOnConnect: String?
   private var keyPump: DispatchInputStream?
@@ -125,8 +130,6 @@ import ios_system
   private var freshCommand = false
   /// Counts connections, so callbacks from one that is gone are recognised and ignored.
   private var connection = 0
-  /// The current connection painted the pane at least once (the backoff starts over after it).
-  private var connectionWentLive = false
 
   // MARK: Cross-thread state (under `lock`)
 
@@ -152,7 +155,6 @@ import ios_system
   private static let historyLines = 1000
   private static let keyChunk = 300
   private static let keyQueueCap = 64 * 1024
-  private static let backoff: [TimeInterval] = [0.5, 1, 2, 4, 8, 15]
 
   @objc init!(mcpSession: MCPSession, device: TermDevice!, andParams params: TmuxParams!) {
     self.mcpSession = mcpSession
@@ -235,29 +237,25 @@ import ios_system
       // that read as a frozen terminal, and "Reconnecting" only ever appeared after a FAILED try. If
       // the re-attach has not answered within a second, say so now; attaching takes it away.
       _after(1.0) { [weak self] in
-        guard let self, !self.live, !self._killRequested, !self._parkWanted else { return }
+        guard let self, self.gateway != nil, self.outcome == nil, !self.live,
+              !self._killRequested, !self._parkWanted, !self.device.readingLine else { return }
         self._setReconnecting(true)
       }
     }
 
     var interactive = !resuming
-    var failures = 0
     var raced = false
     while true {
       if _killRequested {
         return 0
       }
-      if _parkWanted || (mcpSession.moshroomSuspended && !interactive) {
+      if _parkWanted || mcpSession.moshroomSuspended {
         _park()
         return 0
       }
 
       let result = _connectOnce(host: host, interactive: interactive)
       interactive = false
-      if connectionWentLive {
-        // Counted per outage, not over the tab's life: a connection that worked starts the count over.
-        failures = 0
-      }
 
       if !everAttached && !resuming {
         switch result {
@@ -285,6 +283,11 @@ import ios_system
         if let message { _say(message) }
         return 0
       case .fallback(let message):
+        // A restored tab must never open a different shell or run a startup command.
+        guard !resuming && !everAttached else {
+          _say("Can’t restore the session. Check that tmux 3 or later is available on \(host).")
+          return -1
+        }
         // Said once per host: from then on the host simply gets plain SSH, quietly.
         if !Self._fallbackNoted(host) {
           Self._noteFallback(host, true)
@@ -301,28 +304,23 @@ import ios_system
         _dropQueuedKeys()
         _say("\u{1b}[2mCouldn't reconnect to \(host): \(message)\u{1b}[0m")
         _say("\u{1b}[2mTap the tab name to try again.\u{1b}[0m")
-        if !_waitForRetry() { return 0 }
-        failures = 0
-      case .lost(let message):
-        if _skipBackoff {
-          // The user asked for this reconnect: right away, and the count starts over.
-          _skipBackoff = false
-          failures = 0
-          continue
-        }
-        failures += 1
-        if failures > Self.backoff.count {
-          _setReconnecting(false)
-          _dropQueuedKeys()
-          MoshLog.log("tmux", "giving up after \(failures - 1) tries: \(message)")
-          _say("\u{1b}[2mCouldn't reach \(host). Tap the tab name to retry.\u{1b}[0m")
-          if !_waitForRetry() { return 0 }
-          failures = 0
-          continue
-        }
+        // Ctrl-C/D must still reach the retry loop after a failed prompt.
+        device.rawMode = true
+        recovery.refused()
+        guard _waitForRetry() else { return 0 }
+        // Only an explicit retry of a refusal may show an authentication prompt.
+        interactive = true
+      case .lost:
         _setReconnecting(true)
-        if !_wait(Self.backoff[failures - 1]) {
+        if _skipBackoff {
+          _skipBackoff = false
           continue
+        }
+        recovery.lost(now: uptime)
+        MoshLog.log("tmux", "connection lost, retry scheduled")
+        while recovery.waiting(now: uptime) {
+          if _killRequested || _parkWanted || mcpSession.moshroomSuspended || _takeReconnectRequest() { break }
+          CFRunLoopRunInMode(.defaultMode, 0.25, false)
         }
       }
     }
@@ -360,12 +358,9 @@ import ios_system
     preamble = []
     sessionExisted = false
     sentSize = nil
-    heartbeatSentAt = nil
-    heartbeatTimeout = 10
-    lastHeartbeatOK = Date()
     parking = false
-    retryNow = false
-    connectionWentLive = false
+    awaitingDevice = false
+    recovery.begin(interactive: interactive, now: uptime)
     // A connection that went away inside a title sequence must not swallow the next one's output.
     titleFilter = TmuxTitleFilter()
 
@@ -387,9 +382,12 @@ import ios_system
     // Attach only to the session this tab created (an exact name, never a prefix match); before it
     // exists the same name creates it.
     let exactName = MoshProjectShell.quote("=" + name)
-    let tmuxCommand = p.everAttached ? "attach-session -t \(exactName)" : "new-session -A -s \(MoshProjectShell.quote(name))\(createIn)"
-    let checkWhenCreating = p.everAttached ? "" : folderCheck
-    MoshLog.log("tmux", "\(p.everAttached ? "re-attaching to" : "attaching to or creating") session \(name) on \(host)")
+    // A restored archive can predate the first successful attach. Never
+    // create a replacement session just because this tab was foregrounded.
+    let restoreOnly = p.everAttached || !freshCommand
+    let tmuxCommand = restoreOnly ? "attach-session -t \(exactName)" : "new-session -A -s \(MoshProjectShell.quote(name))\(createIn)"
+    let checkWhenCreating = restoreOnly ? "" : folderCheck
+    MoshLog.log("tmux", "\(restoreOnly ? "re-attaching to" : "attaching to or creating") session \(name) on \(host)")
     var tmuxProbe = "tmux"
     // Debug builds only (this target's Swift Debug condition is MOSHROOM_PUBLISHING_OPTION_DEVELOPER).
     #if DEBUG || MOSHROOM_PUBLISHING_OPTION_DEVELOPER
@@ -444,12 +442,12 @@ import ios_system
     while outcome == nil {
       CFRunLoopRunInMode(.defaultMode, 0.5, false)
     }
+    live = false
     gateway = nil
     gw.close()
     // Let the gateway release its SSH objects before anything else starts.
     CFRunLoopRunInMode(.defaultMode, 0, true)
     attached = false
-    live = false
     return outcome ?? .lost("closed")
   }
 
@@ -469,6 +467,7 @@ import ios_system
       return
     }
     attached = true
+    recovery.attached(now: uptime)
     let firstAttach = !everAttached
     everAttached = true
     let p = params
@@ -480,7 +479,6 @@ import ios_system
     }
     // From here every key goes to tmux.
     device.rawMode = true
-    lastHeartbeatOK = Date()
     // A brand-new session gets the host's "Command on connect" once it is painted; an existing one
     // (a re-attach) never does.
     if !(firstAttach && !wasEverAttached && !sessionExisted) {
@@ -656,8 +654,10 @@ import ios_system
     }
     resyncing = true
     if kind == .overlap {
+      let generation = connection
       _readLocalTail { [weak self] tail in
-        self?._sendFence(kind, tail: tail)
+        guard let self, self.connection == generation else { return }
+        self._sendFence(kind, tail: tail)
       }
     } else {
       _sendFence(kind, tail: nil)
@@ -677,9 +677,6 @@ import ios_system
       (command, { [weak self] reply in
         replies.append(reply)
         if replies.count == commands.count {
-          if !replies.contains(where: { $0.skipped }) {
-            self?._heardBack()
-          }
           self?._applyFence(replies, kind: kind, overlapFence: overlap, tail: tail)
         }
       })
@@ -694,16 +691,18 @@ import ios_system
         _resync(next)
       }
     }
-    guard outcome == nil else { return }
+    // A closing gateway drains skipped replies before it reports its close
+    // reason. Let the close callback distinguish a park from a failure.
+    guard outcome == nil, gateway?.isClosed == false else { return }
     guard let snap = TmuxResync.snapshot(from: replies, overlap: overlapFence) else {
-      if replies.contains(where: { $0.skipped }) {
-        // The connection went away under it: the reconnect resyncs again.
-        return
+      // A refused command skips the rest of the line even on a healthy channel.
+      // Retry an overlap with the simpler full capture. A failed full capture
+      // must not unlock input on a stale screen or leave the loader up forever.
+      if overlapFence {
+        pendingResync = .full
+      } else {
+        _finish(.lost("Could not read the tmux screen."))
       }
-      MoshLog.log("tmux", "resync answer unreadable")
-      live = true
-      connectionWentLive = true
-      _flushKeys()
       return
     }
 
@@ -735,6 +734,9 @@ import ios_system
       gateway?.send("refresh-client -A '%\(snap.state.paneId):on'")
     }
     renderedPane = snap.state.paneId
+    if p.sessionCreated != nil && (p.sessionCreated != snap.state.sessionCreated || p.paneId != snap.state.paneId) {
+      _dropQueuedKeys()
+    }
     let changed = p.sessionCreated != snap.state.sessionCreated || p.lastCols != snap.state.width || p.paneId != snap.state.paneId
     p.sessionCreated = snap.state.sessionCreated
     p.paneId = snap.state.paneId
@@ -745,15 +747,16 @@ import ios_system
       mcpSession.moshroomCheckpointDidChange()
     }
     if snap.state.inMode {
-      // Copy mode entered from another client would catch the first keys typed here.
-      gateway?.send("send-keys -t %\(snap.state.paneId) -X cancel")
+      // Another attached client may be reading history. Leave its mode alone.
+      _dropQueuedKeys()
+      pendingCommandOnConnect = nil
     }
     if snap.state.windowPanes > 1 {
       _quietOtherPanes(active: snap.state.paneId)
     }
     let wasLive = live
     live = true
-    connectionWentLive = true
+    recovery.painted(now: uptime)
     _setReconnecting(false)
     _flushKeys()
     if !wasLive, let onConnect = pendingCommandOnConnect, !onConnect.isEmpty {
@@ -920,11 +923,10 @@ import ios_system
 
   private func _keys(_ bytes: [UInt8]) {
     if waitingForRetry {
-      // Any key is "try again" (Ctrl-C / Ctrl-D give up instead), and is not typed anywhere.
+      // Never use a stray key or terminal reply to start another login.
       if bytes.contains(0x03) || bytes.contains(0x04) {
         _giveUp = true
       }
-      retryNow = true
       return
     }
     guard live, !resyncing, gateway != nil, outcome == nil else {
@@ -939,6 +941,7 @@ import ios_system
   // Whole writes only, oldest dropped first: a key's escape sequence is never cut in half.
   private func _queueKeys(_ bytes: [UInt8]) {
     guard !bytes.isEmpty else { return }
+    if keyQueue.isEmpty { firstQueuedAt = uptime }
     keyQueue.append(bytes)
     keyQueueBytes += bytes.count
     while keyQueueBytes > Self.keyQueueCap, !keyQueue.isEmpty {
@@ -951,10 +954,12 @@ import ios_system
   private func _dropQueuedKeys() {
     keyQueue = []
     keyQueueBytes = 0
+    firstQueuedAt = nil
   }
 
   private func _flushKeys() {
     guard !keyQueue.isEmpty else { return }
+    guard let firstQueuedAt, uptime - firstQueuedAt <= 15 else { return _dropQueuedKeys() }
     let queued = keyQueue
     _dropQueuedKeys()
     for bytes in queued { _sendKeys(bytes) }
@@ -1011,7 +1016,8 @@ import ios_system
   /// behind it. `completion` runs on the main queue once all of that is out (or given up).
   /// Returns false when this session cannot take it (not running): the caller sends it the old way.
   @objc func moshroomPaste(_ text: String, submit: Bool, completion: @escaping () -> Void) -> Bool {
-    guard let loop = runLoop else { return false }
+    // Local authentication prompts own pastes while they are reading a line.
+    guard let loop = runLoop, !device.readingLine else { return false }
     lock.lock()
     let running = isRunning && !killRequested
     lock.unlock()
@@ -1027,6 +1033,7 @@ import ios_system
 
   private func _composerPaste(_ text: [UInt8], submit: Bool, completion: @escaping () -> Void) {
     let done = { DispatchQueue.main.async(execute: completion) }
+    guard !waitingForRetry else { return done() }
     if heldAfterPaste != nil, live, outcome == nil {
       // Another paste is still on its way (the terminal stops waiting for one after 5 s): this one
       // goes after it, never around it.
@@ -1109,6 +1116,7 @@ import ios_system
       for bytes in writes { _writeKeys(bytes, gateway: gw, pane: pane) }
     } else {
       // Not attached: ahead of anything queued since, in their order.
+      if keyQueue.isEmpty, !writes.isEmpty { firstQueuedAt = uptime }
       keyQueue.insert(contentsOf: writes, at: 0)
       keyQueueBytes += writes.reduce(0) { $0 + $1.count }
     }
@@ -1140,14 +1148,8 @@ import ios_system
   // MARK: - Heartbeat, network
 
   private func _tick() {
-    let now = Date()
-    // A long gap means this thread was busy (a big refill) or the app was frozen: the clock that
-    // decides "no answer" restarts instead of blaming the connection for it.
-    if now.timeIntervalSince(lastTick) > 3, heartbeatSentAt != nil {
-      heartbeatSentAt = now
-    }
-    lastTick = now
-
+    let now = uptime
+    if let firstQueuedAt, now - firstQueuedAt > 15 { _dropQueuedKeys() }
     if _killRequested && !killing {
       _beginKill()
     }
@@ -1156,13 +1158,16 @@ import ios_system
     }
     // While connected the tick answers a reconnect request; between connections the waits do.
     if gateway != nil, outcome == nil, _takeReconnectRequest() {
-      if !everAttached && freshCommand {
-        // The user's own connect is still on its way: it already is the connect that was asked for.
+      if device.readingLine || (!everAttached && freshCommand) {
+        // Never interrupt the initial dial or an interactive login.
         MoshLog.log("tmux", "reconnect asked during the first connect: carrying on")
       } else {
         _skipBackoff = true
         _finish(.lost("reconnect"))
       }
+    }
+    if gateway != nil, outcome == nil, !parking, !killing, recovery.joinTimedOut(now: uptime) {
+      _finish(.lost("Timed out restoring the tmux screen."))
     }
     if _peekRepaintRequest(), live, outcome == nil, !awaitingDevice {
       _ = _takeRepaintRequest()
@@ -1174,26 +1179,18 @@ import ios_system
     }
 
     guard attached, outcome == nil, let gw = gateway else { return }
-    if let sent = heartbeatSentAt {
-      if gw.bytesIn != heartbeatBytes {
-        // Bytes are arriving: the connection answers, its reply is only queued behind them (a long
-        // refill, an output backlog on a slow link). The clock starts again from here.
-        heartbeatSentAt = now
-        heartbeatBytes = gw.bytesIn
-      } else if now.timeIntervalSince(sent) > heartbeatTimeout {
-        MoshLog.log("tmux", "heartbeat unanswered after \(Int(heartbeatTimeout)) s")
-        _finish(.lost("The connection stopped answering."))
+    switch recovery.heartbeat(now: now, bytes: gw.bytesIn, readingScreen: resyncing) {
+    case .timedOut:
+      MoshLog.log("tmux", "heartbeat unanswered")
+      _finish(.lost("The connection stopped answering."))
+      return
+    case .send:
+      let generation = connection
+      gw.send("display -p 1") { [weak self] reply in
+        guard let self, self.connection == generation, !reply.skipped else { return }
+        self.recovery.answered(now: self.uptime)
       }
-    } else if now.timeIntervalSince(lastHeartbeatOK) > 15 {
-      heartbeatSentAt = now
-      heartbeatBytes = gw.bytesIn
-      // A resync on its way is already a question the connection has to answer: no second one.
-      if !resyncing {
-        gw.send("display -p 1") { [weak self] reply in
-          guard let self, !reply.skipped else { return }
-          self._heardBack()
-        }
-      }
+    case .none: break
     }
     if let due = resizeDue, now >= due {
       resizeDue = nil
@@ -1205,29 +1202,18 @@ import ios_system
 
   private var _skipBackoff = false
 
-  /// The connection answered a question (a heartbeat, a resync).
-  private func _heardBack() {
-    heartbeatSentAt = nil
-    heartbeatTimeout = 10
-    lastHeartbeatOK = Date()
-  }
-
   private func _startPathMonitor() {
     let monitor = NWPathMonitor()
     var first = true
     let loop = runLoop!
-    monitor.pathUpdateHandler = { [weak self] _ in
+    monitor.pathUpdateHandler = { [weak self] path in
       if first {
         first = false
         return
       }
       CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) {
-        // The network changed under the connection (Wi-Fi to cellular, a VPN): ask right away, with a
-        // short timeout, instead of waiting for the next heartbeat.
-        guard let self, self.attached, self.outcome == nil else { return }
-        self.heartbeatTimeout = 5
-        self.lastHeartbeatOK = .distantPast
-        self.heartbeatSentAt = nil
+        guard let self, path.status == .satisfied || self.live else { return }
+        self._checkConnection()
       }
       CFRunLoopWakeUp(loop)
     }
@@ -1237,28 +1223,21 @@ import ios_system
 
   // MARK: - Waiting
 
-  /// Runs the loop for `seconds`. False when something asked to stop waiting (park, kill, retry).
-  private func _wait(_ seconds: TimeInterval) -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while Date() < deadline {
-      if _killRequested || _parkWanted || mcpSession.moshroomSuspended { return false }
-      if _skipBackoff || _takeReconnectRequest() {
-        _skipBackoff = false
-        return true
-      }
-      CFRunLoopRunInMode(.defaultMode, min(0.25, max(0.01, deadline.timeIntervalSinceNow)), false)
+  /// A live connection gets a read-only probe on the next tick. Repeated focus
+  /// events must not keep pushing an outstanding heartbeat’s deadline forward.
+  private func _checkConnection() {
+    guard !mcpSession.moshroomSuspended, !_killRequested, !parking, !killing else { return }
+    if recovery.wake(now: uptime) == .retry {
+      MoshLog.log("tmux", "retrying on focus or network recovery")
     }
-    return true
   }
 
-  /// After giving up: wait for a reason to try again (a key, a tap on the tab name, the app coming
-  /// back). False when the child should stop instead (closed, parked, or the user gave up).
+  /// Refusal needs the user's attention. Only Reconnect can restart authentication.
   private func _waitForRetry() -> Bool {
     waitingForRetry = true
-    retryNow = false
     _giveUp = false
     defer { waitingForRetry = false }
-    while !retryNow {
+    while !_giveUp {
       if _killRequested { return false }
       if _parkWanted || mcpSession.moshroomSuspended {
         _park()
@@ -1394,13 +1373,15 @@ import ios_system
     return isRunning && !moshroomParked && !killRequested
   }
 
-  /// This tab is in front of the user again (shown, the app back, its window key). If another device
+  /// On focus, check liveness or wake a delayed reconnect. If another device
   /// on the same session set the window to its own size meanwhile, take the size back now instead of
   /// waiting for the next key: a program drawn at a phone's width on a Mac reads as broken.
-  @objc func moshroomClaimSize() {
+  @objc func moshroomDidFocus() {
     guard let loop = runLoop else { return }
     CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [weak self] in
-      guard let self, self.live, self.attached, self.foreignSize else { return }
+      guard let self else { return }
+      self._checkConnection()
+      guard self.live, self.attached, self.foreignSize else { return }
       self._sendSize(force: true)
     }
     CFRunLoopWakeUp(loop)
@@ -1410,7 +1391,8 @@ import ios_system
     guard let loop = runLoop else { return }
     CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { [weak self] in
       // Coalesced: a window being dragged sends a burst of these.
-      self?.resizeDue = Date().addingTimeInterval(0.05)
+      guard let self else { return }
+      self.resizeDue = self.uptime + 0.05
     }
     CFRunLoopWakeUp(loop)
   }

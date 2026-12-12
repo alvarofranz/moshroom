@@ -52,7 +52,7 @@ class SettingsHostingController: UIHostingController<NavView<SettingsView>> {
     // No system nav bar / UIKit close button: Settings draws its own in-content header (the house ✕
     // lives there). Closing dismisses the whole modal stack (launcher + Settings) back to the terminal
     // in one shot, no flash — `onClose` is wired to SpaceController.dismiss in showConfigAction.
-    rootView = NavView(navController: navController) {
+    rootView = NavView(navController: navController) { [weak self] in
       SettingsView(onClose: { [weak self] in self?.onClose() }, onWelcomeTour: { [weak self] in self?.onWelcomeTour() })
     }
   }

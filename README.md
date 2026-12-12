@@ -164,11 +164,13 @@ lives in [`FRAMEWORKS.md`](FRAMEWORKS.md).
 
 ### Local checks
 
-Run the input-buffer and terminal-paste checks without a device:
+Run the input buffer, paste, tmux recovery and music cache checks locally without a device or host.
 
 ```bash
 sh Tests/run-direct-input-tests.sh
 node Tests/direct-paste-tests.js
+sh Tests/run-tmux-recovery-tests.sh
+sh Tests/run-music-cache-tests.sh
 ```
 
 The **Moshroom Devices** scheme runs UI tests on a trusted iPhone or iPad. Select the physical
@@ -179,7 +181,9 @@ Keyboard checks create and close their own local tab and restore the previous ty
 `testStoreScreenshots` captures six scenes using the actual UI with sample data. Its development
 launch argument, `-moshroom-store-capture`, bypasses sessions, saved hosts and cloud startup.
 Set `MOSHROOM_STORE_SCENE` to `terminal`, `composer`, `connect`, `files`, `tools` or `typing` to
-capture one scene. This catalog is excluded from publishing builds.
+capture one scene. The same catalog provides `tour-0` through `tour-5`, `player`, `vault`,
+`settings`, `theme` and `font`. `testResponsiveCatalog` checks both orientations and the music
+slider's width. This catalog is excluded from publishing builds.
 
 ---
 

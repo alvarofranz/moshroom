@@ -57,20 +57,20 @@ final class MoshlauncherController: UIHostingController<MoshlauncherView> {
 
   private func _items() -> [MoshLauncherItem] {
     [
-      MoshLauncherItem(id: "moshxplore", icon: "folder", motif: .cluster, title: "Moshxplore",
-                       subtitle: "Browse, preview and edit files on your servers.") { [weak space] in
+      MoshLauncherItem(id: "moshxplore", icon: "folder", motif: .cluster, title: "Files",
+                       subtitle: "Browse and edit remote files.") { [weak space] in
         space?.openMoshxploreTab()
       },
-      MoshLauncherItem(id: "moshify", icon: "music.note", motif: .sound, title: "Moshify",
-                       subtitle: "Your music, played from your own server.") { [weak space] in
+      MoshLauncherItem(id: "moshify", icon: "music.note", motif: .sound, title: "Music",
+                       subtitle: "Play music from a server.") { [weak space] in
         space?.openMoshifyTab()
       },
-      MoshLauncherItem(id: "moshvault", icon: "key.fill", motif: .keyhole, title: "Moshvault",
-                       subtitle: "Your passwords and 2FA codes, synced securely.") { [weak space] in
+      MoshLauncherItem(id: "moshvault", icon: "key.fill", motif: .keyhole, title: "Vault",
+                       subtitle: "Passwords and 2FA codes.") { [weak space] in
         space?.openMoshvault()
       },
       MoshLauncherItem(id: "settings", icon: "gearshape.fill", motif: .gills, title: "Settings",
-                       subtitle: "Keys, hosts, terminal, security and iCloud sync.") { [weak space] in
+                       subtitle: "Hosts, keys and preferences.") { [weak space] in
         space?.openSettings()
       },
     ]
@@ -81,7 +81,7 @@ struct MoshlauncherView: View {
   let items: [MoshLauncherItem]
   let onClose: () -> Void
 
-  @Environment(\.horizontalSizeClass) private var hSize
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     // No NavigationStack / system nav bar on purpose: a nav bar makes Mac Catalyst grow the window
@@ -105,24 +105,16 @@ struct MoshlauncherView: View {
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
 
-      ScrollView {
-        if hSize == .compact {
-          // iPhone: full-width cards, stacked.
-          VStack(spacing: 14) {
-            ForEach(items) { MoshLauncherCard(item: $0, compact: true) }
+      GeometryReader { geometry in
+        let single = geometry.size.width < 600 || typeSize.isAccessibilitySize
+        let short = geometry.size.height < 440
+        ScrollView {
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: single ? 1 : 2),
+                    spacing: single ? 12 : 16) {
+            ForEach(items) { MoshLauncherCard(item: $0, compact: single || short) }
           }
-          .padding(20)
-          .frame(maxWidth: 640)
-          .frame(maxWidth: .infinity)
-        } else {
-          // iPad / Mac: a TWO-column grid, always. An adaptive grid packed as many cards as fitted
-          // and left the remainder dangling (three across, one alone underneath); two columns keep
-          // every row balanced and the block centred, whatever the window width.
-          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 2), spacing: 18) {
-            ForEach(items) { MoshLauncherCard(item: $0, compact: false) }
-          }
-          .padding(28)
-          .frame(maxWidth: 760)
+          .padding(single || short ? 16 : 28)
+          .frame(maxWidth: single ? 560 : 800)
           .frame(maxWidth: .infinity)
         }
       }
@@ -396,6 +388,8 @@ struct MoshLauncherCard: View {
   /// iPhone: a full-width row. Otherwise a tall tile in the two-column grid.
   let compact: Bool
   @State private var hovering = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   private var radius: CGFloat { compact ? 20 : 24 }
 
@@ -417,7 +411,7 @@ struct MoshLauncherCard: View {
       .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
     .buttonStyle(MoshLauncherPressStyle())
-    .onHover { inside in withAnimation(.easeOut(duration: 0.18)) { hovering = inside } }
+    .onHover { inside in withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { hovering = inside } }
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier("launcher." + item.id)
   }
@@ -425,7 +419,7 @@ struct MoshLauncherCard: View {
   /// Near-black that burns into red at the far corner, with the mushroom sitting in the glow.
   private var ground: some View {
     GeometryReader { g in
-      let art = compact ? g.size.height * 1.25 : min(g.size.width * 0.60, g.size.height * 0.96)
+      let art = compact ? min(104, g.size.width * 0.31) : min(g.size.width * 0.48, g.size.height * 0.80)
       ZStack {
         LinearGradient(stops: [.init(color: MoshLauncherPalette.coal, location: 0),
                                .init(color: Color(red: 0.115, green: 0.050, blue: 0.058), location: 0.46),
@@ -438,8 +432,8 @@ struct MoshLauncherCard: View {
         LinearGradient(colors: [.white.opacity(0.07), .clear], startPoint: .top, endPoint: .center)
         MoshLauncherArt(motif: item.motif)
           .frame(width: art, height: art)
-          .position(x: g.size.width - art * (compact ? 0.34 : 0.37),
-                    y: g.size.height - art * (compact ? 0.38 : 0.42))
+          .position(x: g.size.width - art * 0.54, y: compact ? g.size.height / 2 : art * 0.55)
+          .opacity(typeSize.isAccessibilitySize ? 0.12 : 0.86)
       }
     }
   }
@@ -474,20 +468,20 @@ struct MoshLauncherCard: View {
   }
 
   private var row: some View {
-    HStack(spacing: 16) {
-      badge
+    HStack(spacing: 12) {
+      if !typeSize.isAccessibilitySize { badge }
       VStack(alignment: .leading, spacing: 3) {
         Text(item.title)
           .font(.system(.headline, design: .rounded).weight(.bold))
           .foregroundColor(.white)
         Text(item.subtitle)
           .font(.subheadline)
-          .foregroundColor(.white.opacity(0.74))
+          .foregroundColor(.white.opacity(0.86))
           .fixedSize(horizontal: false, vertical: true)
       }
-      Spacer(minLength: 76)
+      Spacer(minLength: typeSize.isAccessibilitySize ? 0 : 46)
     }
-    .padding(18)
+    .padding(16)
     .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
   }
 }
@@ -514,7 +508,7 @@ extension SpaceController {
   func dismissMoshlauncher() {
     guard let ctrl = moshlauncherController else { return }
     ctrl.dismiss(animated: false) { [weak self] in
-      guard let self, Moshroom.scratchOnly else { return }
+      guard let self else { return }
       self.moshroomRestoreKeyboardOwner()
       self.showMoshnectorIfIdle()
     }

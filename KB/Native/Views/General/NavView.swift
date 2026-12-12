@@ -96,6 +96,8 @@ struct MoshNavGlyph: View {
       .frame(width: MoshNavChip.diameter, height: MoshNavChip.diameter)
       .background(Circle().fill(MoshNavChip.fill))
       .opacity(isEnabled ? 1 : 0.4)
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
   }
 }
 
@@ -112,6 +114,8 @@ struct MoshNavLabel: View {
       .frame(height: MoshNavChip.diameter)
       .background(Capsule().fill(MoshNavChip.fill))
       .opacity(isEnabled ? 1 : 0.4)
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
   }
 }
 
@@ -161,7 +165,7 @@ struct MoshHubHeader<Leading: View, Trailing: View>: View {
       .moshCatalystPlainButtons()
     }
     .padding(.horizontal, 16)
-    .padding(.vertical, 12)
+    .padding(.vertical, 7)
     .frame(maxWidth: .infinity)
     .background(Color(UIColor.systemGroupedBackground))
   }

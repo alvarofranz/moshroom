@@ -60,18 +60,15 @@ final class MoshifyProgressLine: UIView {
 
 // MARK: - Track row
 
-/// One track: a card with the title, its length and size underneath, and the cached dot. A card
-/// (not a bare table row) so rows have air between them and the playing one reads as a filled
-/// mushroom pill — the same row language as Moshxplore's listings.
+/// The active track is marked by a waveform as well as color.
 final class MoshifyTrackCell: UITableViewCell {
 
   static let reuseID = "MoshifyTrackCell"
-  static let height: CGFloat = 68
 
   private let card = UIView()
   private let title = UILabel()
   private let meta = UILabel()
-  private let dot = UIImageView()
+  private let indicator = UIImageView()
 
   override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
     super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -83,33 +80,36 @@ final class MoshifyTrackCell: UITableViewCell {
     contentView.addSubview(card)
 
     title.translatesAutoresizingMaskIntoConstraints = false
-    title.font = .systemFont(ofSize: 15, weight: .regular)
+    title.adjustsFontForContentSizeCategory = true
+    title.numberOfLines = 2
     title.lineBreakMode = .byTruncatingMiddle
     meta.translatesAutoresizingMaskIntoConstraints = false
-    meta.font = .systemFont(ofSize: 12)
-    dot.translatesAutoresizingMaskIntoConstraints = false
-    dot.contentMode = .center
-    dot.setContentHuggingPriority(.required, for: .horizontal)
+    meta.font = .preferredFont(forTextStyle: .footnote)
+    meta.adjustsFontForContentSizeCategory = true
+    meta.numberOfLines = 0
+    indicator.translatesAutoresizingMaskIntoConstraints = false
+    indicator.contentMode = .center
+    indicator.setContentHuggingPriority(.required, for: .horizontal)
 
     let labels = UIStackView(arrangedSubviews: [title, meta])
     labels.axis = .vertical
     labels.spacing = 3
     labels.translatesAutoresizingMaskIntoConstraints = false
     card.addSubview(labels)
-    card.addSubview(dot)
+    card.addSubview(indicator)
 
     NSLayoutConstraint.activate([
-      // The 5pt inset IS the gap between rows.
-      card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 5),
-      card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -5),
+      card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+      card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3),
       card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
       card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
       labels.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-      labels.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-      labels.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -10),
-      dot.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-      dot.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-      dot.widthAnchor.constraint(equalToConstant: 12),
+      labels.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+      labels.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+      labels.trailingAnchor.constraint(lessThanOrEqualTo: indicator.leadingAnchor, constant: -10),
+      indicator.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+      indicator.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+      indicator.widthAnchor.constraint(equalToConstant: 24),
     ])
   }
 
@@ -117,16 +117,21 @@ final class MoshifyTrackCell: UITableViewCell {
 
   func configure(title trackTitle: String, meta metaText: String, isCurrent: Bool, cached: Bool) {
     title.text = trackTitle
-    title.font = .systemFont(ofSize: 15, weight: isCurrent ? .semibold : .regular)
-    title.textColor = isCurrent ? .white : MoshxploreStyle.dark
+    title.font = UIFontMetrics(forTextStyle: .body).scaledFont(
+      for: .systemFont(ofSize: 16, weight: isCurrent ? .semibold : .regular))
+    title.textColor = .label
     meta.text = metaText
-    meta.textColor = isCurrent ? UIColor(white: 1, alpha: 0.85) : MoshxploreStyle.gray
-    card.backgroundColor = isCurrent ? .moshroomTint : MoshxploreStyle.row
-    dot.isHidden = !cached
-    dot.image = UIImage(systemName: "circle.fill",
-                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 7))?
-      .withTintColor(isCurrent ? .white : UIColor.moshroomTint.withAlphaComponent(0.7),
-                     renderingMode: .alwaysOriginal)
+    meta.textColor = .secondaryLabel
+    card.backgroundColor = isCurrent ? UIColor.moshroomTint.withAlphaComponent(0.17) : UIColor.white.withAlphaComponent(0.05)
+    card.layer.borderColor = UIColor.moshroomTint.withAlphaComponent(0.55).cgColor
+    card.layer.borderWidth = isCurrent ? 1 : 0
+    indicator.isHidden = !cached && !isCurrent
+    indicator.image = UIImage(systemName: isCurrent ? "waveform" : "checkmark.circle.fill")
+    indicator.tintColor = isCurrent ? .moshroomTint : .secondaryLabel
+    isAccessibilityElement = true
+    accessibilityLabel = trackTitle
+    accessibilityValue = cached ? "\(metaText), cached" : metaText
+    accessibilityTraits = isCurrent ? [.button, .selected] : .button
   }
 }
 
@@ -143,7 +148,7 @@ final class MoshifyMiniPlayer: UIView {
   private let titleLabel = UILabel()
   var onOpen: (() -> Void)?
 
-  static let height: CGFloat = 34
+  static let height: CGFloat = 44
 
   init() {
     super.init(frame: .zero)
@@ -170,18 +175,20 @@ final class MoshifyMiniPlayer: UIView {
 
     let stack = UIStackView(arrangedSubviews: [playButton, nextButton, titleLabel])
     stack.axis = .horizontal
-    stack.alignment = .center
-    stack.spacing = 8
+    stack.alignment = .fill
+    stack.spacing = 0
     stack.translatesAutoresizingMaskIntoConstraints = false
     addSubview(stack)
 
     NSLayoutConstraint.activate([
       heightAnchor.constraint(equalToConstant: Self.height),
-      stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-      stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-      stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-      playButton.widthAnchor.constraint(equalToConstant: 16),
-      nextButton.widthAnchor.constraint(equalToConstant: 16),
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+      stack.topAnchor.constraint(equalTo: topAnchor),
+      stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+      playButton.widthAnchor.constraint(equalToConstant: 44),
+      nextButton.widthAnchor.constraint(equalToConstant: 44),
+      titleLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
       // Long titles truncate instead of pushing the tab pill off the bar.
       titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 220),
     ])
@@ -195,6 +202,7 @@ final class MoshifyMiniPlayer: UIView {
   @discardableResult
   func sync() -> Bool {
     let engine = MoshifyEngine.shared
+    playButton.isEnabled = true
     switch engine.state {
     case .playing(let t):
       titleLabel.text = t.title
@@ -208,8 +216,9 @@ final class MoshifyMiniPlayer: UIView {
       return true
     case .downloading(let t, _):
       titleLabel.text = t.title
-      playButton.setMoshIcon("play.fill", pointSize: 12, weight: .semibold)
-      playButton.accessibilityLabel = "Play"
+      playButton.setMoshIcon("arrow.down", pointSize: 13, weight: .semibold)
+      playButton.isEnabled = false
+      playButton.accessibilityLabel = "Downloading"
       return true
     default:
       return false
@@ -247,7 +256,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   // Setup state: the folder step is the shared server-folder browser (MoshFolderBrowserView).
   private var setupBrowser: MoshFolderBrowserView?
-  private var setupHost: String?
   private var hostsObserver: NSObjectProtocol?
 
   // Player chrome.
@@ -256,10 +264,15 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let bottomBar = UIView()
   private let nowPlayingLabel = UILabel()
-  private let progressBar = MoshifyProgressLine()
-  private let shuffleButton = moshkeyRoundButton()
-  private let playButton = moshkeyRoundButton(diameter: 56)
-  private let nextButton = moshkeyRoundButton()
+  private let playerStack = UIStackView()
+  private let seekBar = UISlider()
+  private let elapsedLabel = UILabel()
+  private let durationLabel = UILabel()
+  private let shuffleButton = moshkeyRoundButton(diameter: 44)
+  private let previousButton = moshkeyRoundButton(diameter: 44)
+  private let playButton = moshkeyRoundButton(diameter: 52)
+  private let nextButton = moshkeyRoundButton(diameter: 44)
+  private var scrubTrack: MoshifyTrack?
 
   // Setup chrome (built per step into `setupContainer`).
   private let setupContainer = UIView()
@@ -285,9 +298,18 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     super.viewDidLoad()
     view.backgroundColor = space?.view.backgroundColor ?? .moshroomBackground
 
-    let engine = MoshifyEngine.shared
-
     _buildPlayerChrome()
+    #if MOSHROOM_PUBLISHING_OPTION_DEVELOPER
+    // A read-only catalog scene uses the real controls without initializing the audio engine.
+    if MoshroomStoreCaptureMode.enabled {
+      nowPlayingLabel.text = Self.sampleTitles[2]
+      playButton.setMoshIcon("pause.fill", pointSize: 24, weight: .semibold)
+      _setPosition(81, duration: 225)
+      playButton.accessibilityLabel = "Pause"
+      return
+    }
+    #endif
+    let engine = MoshifyEngine.shared
     _buildSetupContainer()
 
     let nc = NotificationCenter.default
@@ -296,7 +318,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
         self?._syncControls()
       },
       nc.addObserver(forName: .moshifyLibraryDidChange, object: nil, queue: .main) { [weak self] _ in
-        self?.table.reloadData()
         self?._syncControls()
       },
       nc.addObserver(forName: .moshifyProgressDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -325,6 +346,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    guard !MoshroomStoreCaptureMode.enabled else { return }
     // Coming back to this tab should show where the music IS, not wherever the list happened to be
     // left (a tab switch or a resize rebuilds the table and its offset). Forget what was centred so
     // the playing row is brought back to the middle.
@@ -351,23 +373,63 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     table.dataSource = self
     table.delegate = self
     table.register(MoshifyTrackCell.self, forCellReuseIdentifier: MoshifyTrackCell.reuseID)
-    table.rowHeight = MoshifyTrackCell.height
+    table.rowHeight = UITableView.automaticDimension
+    table.estimatedRowHeight = 66
     view.addSubview(table)
 
     bottomBar.translatesAutoresizingMaskIntoConstraints = false
-    bottomBar.backgroundColor = .clear
+    bottomBar.backgroundColor = .secondarySystemGroupedBackground
+    bottomBar.layer.cornerRadius = 20
+    bottomBar.layer.cornerCurve = .continuous
+    bottomBar.layer.borderWidth = 1
+    bottomBar.layer.borderColor = UIColor.white.withAlphaComponent(0.09).cgColor
     view.addSubview(bottomBar)
 
-    nowPlayingLabel.translatesAutoresizingMaskIntoConstraints = false
-    nowPlayingLabel.font = .systemFont(ofSize: 14, weight: .medium)
-    nowPlayingLabel.textColor = .secondaryLabel
+    nowPlayingLabel.font = .preferredFont(forTextStyle: .headline)
+    nowPlayingLabel.adjustsFontForContentSizeCategory = true
+    nowPlayingLabel.textColor = .label
     nowPlayingLabel.textAlignment = .center
-    nowPlayingLabel.numberOfLines = 1
-    bottomBar.addSubview(nowPlayingLabel)
-
-    progressBar.translatesAutoresizingMaskIntoConstraints = false
-    bottomBar.addSubview(progressBar)
-
+    nowPlayingLabel.lineBreakMode = .byTruncatingMiddle
+    nowPlayingLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    for label in [elapsedLabel, durationLabel] {
+      label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+      label.textColor = .secondaryLabel
+      label.setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+    #if targetEnvironment(macCatalyst)
+    // The Mac slider throws when setting track colors. Keep its native appearance.
+    seekBar.tintColor = .moshroomTint
+    #else
+    seekBar.minimumTrackTintColor = .moshroomTint
+    #endif
+    seekBar.accessibilityLabel = "Playback position"
+    seekBar.accessibilityIdentifier = "music.position"
+    seekBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    seekBar.addAction(UIAction { [weak self] _ in
+      self?.scrubTrack = MoshifyEngine.shared.currentTrack
+    }, for: .touchDown)
+    seekBar.addAction(UIAction { [weak self] _ in
+      guard let self else { return }
+      let engine = MoshifyEngine.shared
+      if self.seekBar.isTracking {
+        self.elapsedLabel.text = Self._clock(Double(self.seekBar.value) * engine.duration)
+      } else if self.scrubTrack == nil {
+        self._commitSeek()
+      }
+    }, for: .valueChanged)
+    seekBar.addAction(UIAction { [weak self] _ in self?._commitSeek() }, for: [.touchUpInside, .touchUpOutside])
+    seekBar.addAction(UIAction { [weak self] _ in
+      self?.scrubTrack = nil
+      self?._syncProgress()
+    }, for: .touchCancel)
+    let timeline = UIStackView(arrangedSubviews: [elapsedLabel, seekBar, durationLabel])
+    timeline.alignment = .center
+    timeline.spacing = 8
+    let info = UIStackView(arrangedSubviews: [nowPlayingLabel, timeline])
+    info.axis = .vertical
+    previousButton.setMoshIcon("backward.end.fill", pointSize: 17, weight: .semibold)
+    previousButton.accessibilityLabel = "Restart or previous track"
+    previousButton.addAction(UIAction { _ in MoshifyEngine.shared.previous() }, for: .touchUpInside)
     shuffleButton.setMoshIcon("shuffle", pointSize: 17, weight: .semibold)
     shuffleButton.accessibilityLabel = "Shuffle"
     shuffleButton.addAction(UIAction { _ in
@@ -383,10 +445,29 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     nextButton.addAction(UIAction { _ in
       MoshifyEngine.shared.next()
     }, for: .touchUpInside)
-    [shuffleButton, playButton, nextButton].forEach {
-      $0.translatesAutoresizingMaskIntoConstraints = false
-      bottomBar.addSubview($0)
-    }
+    let controls = UIStackView(arrangedSubviews: [shuffleButton, previousButton, playButton, nextButton])
+    controls.spacing = 14
+    controls.alignment = .center
+    let group = UIView()
+    controls.translatesAutoresizingMaskIntoConstraints = false
+    group.addSubview(controls)
+    // Keep transport controls together and give extra width to the playhead.
+    // In a vertical stack the group can still fill the available width.
+    let fitControls = group.widthAnchor.constraint(equalTo: controls.widthAnchor)
+    fitControls.priority = .init(700)
+    fitControls.isActive = true
+    seekBar.setContentHuggingPriority(.init(200), for: .horizontal)
+    NSLayoutConstraint.activate([
+      controls.topAnchor.constraint(equalTo: group.topAnchor),
+      controls.bottomAnchor.constraint(equalTo: group.bottomAnchor),
+      controls.leadingAnchor.constraint(greaterThanOrEqualTo: group.leadingAnchor),
+      controls.centerXAnchor.constraint(equalTo: group.centerXAnchor),
+    ])
+    playerStack.translatesAutoresizingMaskIntoConstraints = false
+    playerStack.axis = .vertical
+    playerStack.addArrangedSubview(info)
+    playerStack.addArrangedSubview(group)
+    bottomBar.addSubview(playerStack)
 
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     statusLabel.font = .preferredFont(forTextStyle: .callout)
@@ -398,45 +479,51 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     spinner.hidesWhenStopped = true
     view.addSubview(spinner)
 
-    // No chrome row of its own: choosing another library is the folder key in the top bar (see
-    // Moshkeys.install), which is where every other Moshroom control lives. And no clearance for
-    // that bar either: this page already lives inside the viewport SpaceController pins BELOW the
-    // floating chrome, so measuring the bar again here stacked two gaps and left a black band at the
-    // top of the list.
+    let safe = view.safeAreaLayoutGuide
+    let fill = table.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -28)
+    fill.priority = .defaultHigh
     NSLayoutConstraint.activate([
-      table.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
-      table.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-      table.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      table.bottomAnchor.constraint(equalTo: bottomBar.topAnchor),
-
-      bottomBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-      bottomBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      bottomBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-      bottomBar.heightAnchor.constraint(equalToConstant: 134),
-
-      nowPlayingLabel.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
-      nowPlayingLabel.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 24),
-      nowPlayingLabel.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -24),
-
-      progressBar.topAnchor.constraint(equalTo: nowPlayingLabel.bottomAnchor, constant: 14),
-      progressBar.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 24),
-      progressBar.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -24),
-      progressBar.heightAnchor.constraint(equalToConstant: 4),
-
-      playButton.topAnchor.constraint(equalTo: progressBar.bottomAnchor, constant: 18),
-      playButton.centerXAnchor.constraint(equalTo: bottomBar.centerXAnchor),
-      shuffleButton.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
-      shuffleButton.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -34),
-      nextButton.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
-      nextButton.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: 34),
-
-      statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      statusLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-      statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
-      statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
-      spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      table.topAnchor.constraint(equalTo: safe.topAnchor),
+      table.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+      table.widthAnchor.constraint(lessThanOrEqualToConstant: 860),
+      table.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -28),
+      fill,
+      table.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -8),
+      bottomBar.leadingAnchor.constraint(equalTo: table.leadingAnchor),
+      bottomBar.trailingAnchor.constraint(equalTo: table.trailingAnchor),
+      bottomBar.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8),
+      playerStack.topAnchor.constraint(equalTo: bottomBar.topAnchor, constant: 12),
+      playerStack.bottomAnchor.constraint(equalTo: bottomBar.bottomAnchor, constant: -10),
+      playerStack.leadingAnchor.constraint(equalTo: bottomBar.leadingAnchor, constant: 14),
+      playerStack.trailingAnchor.constraint(equalTo: bottomBar.trailingAnchor, constant: -14),
+      statusLabel.centerXAnchor.constraint(equalTo: table.centerXAnchor),
+      statusLabel.centerYAnchor.constraint(equalTo: table.centerYAnchor),
+      statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: table.leadingAnchor, constant: 16),
+      statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: table.trailingAnchor, constant: -16),
+      spinner.centerXAnchor.constraint(equalTo: table.centerXAnchor),
       spinner.bottomAnchor.constraint(equalTo: statusLabel.topAnchor, constant: -12),
     ])
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let wide = view.safeAreaLayoutGuide.layoutFrame.width >= 580
+    let axis: NSLayoutConstraint.Axis = wide ? .horizontal : .vertical
+    if playerStack.axis != axis {
+      playerStack.axis = axis
+      playerStack.spacing = wide ? 20 : 0
+      playerStack.alignment = wide ? .center : .fill
+    }
+  }
+
+  private func _commitSeek() {
+    let engine = MoshifyEngine.shared
+    defer {
+      scrubTrack = nil
+      _syncProgress()
+    }
+    guard engine.ownerKey == moshroomTabKey, scrubTrack == nil || scrubTrack == engine.currentTrack else { return }
+    engine.seek(to: Double(seekBar.value) * engine.duration)
   }
 
   private func _buildSetupContainer() {
@@ -463,6 +550,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     setupContainer.isHidden = player
     statusLabel.isHidden = !player
     if !player {
+      spinner.stopAnimating()
       // _syncControls only runs for the player, so the progress timer stops here.
       progressTimer?.invalidate()
       progressTimer = nil
@@ -483,7 +571,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
   func moshroomChooseLibrary() { _startSetup() }
 
   private func _startSetup() {
-    setupHost = nil
     setupBrowser?.stop()
     setupBrowser = nil
     _show(step: .host)
@@ -497,7 +584,9 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     let l = UILabel()
     l.translatesAutoresizingMaskIntoConstraints = false
     l.text = text
-    l.font = .systemFont(ofSize: 20, weight: .semibold)
+    l.font = .preferredFont(forTextStyle: .title2)
+    l.numberOfLines = 0
+    l.adjustsFontForContentSizeCategory = true
     l.textColor = .label
     return l
   }
@@ -514,7 +603,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   private func _buildHostStep() {
     _clearSetupContainer()
-    let title = _setupTitle("Where does your music live?")
+    let title = _setupTitle("Choose a music library")
     let subtitle = UILabel()
     subtitle.translatesAutoresizingMaskIntoConstraints = false
     subtitle.text = "Pick a saved host, then the folder with your audio files."
@@ -529,6 +618,15 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     stack.spacing = 12
     stack.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(stack)
+
+    if MoshifyEngine.shared.ownerKey == moshroomTabKey {
+      let back = moshHostCardButton(alias: "Back to player", description: moshroomTabTitle ?? "", icon: "chevron.left")
+      back.addAction(UIAction { [weak self] _ in
+        guard let self, MoshifyEngine.shared.ownerKey == self.moshroomTabKey else { return }
+        self._show(step: .player)
+      }, for: .touchUpInside)
+      stack.addArrangedSubview(back)
+    }
 
     // Recents first: a library you have played before is one tap away, host AND folder, no
     // browsing. This is what makes "every music tab asks" cheap instead of tedious.
@@ -559,19 +657,20 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
       stack.addArrangedSubview(b)
     }
 
-    setupContainer.addSubview(title)
-    setupContainer.addSubview(subtitle)
+    stack.insertArrangedSubview(subtitle, at: 0)
+    stack.insertArrangedSubview(title, at: 0)
+    stack.setCustomSpacing(6, after: title)
+    stack.setCustomSpacing(20, after: subtitle)
     setupContainer.addSubview(scroll)
     NSLayoutConstraint.activate([
-      title.topAnchor.constraint(equalTo: setupContainer.topAnchor, constant: 18),
-      title.leadingAnchor.constraint(equalTo: setupContainer.leadingAnchor, constant: 20),
-      title.trailingAnchor.constraint(lessThanOrEqualTo: setupContainer.trailingAnchor, constant: -20),
-      subtitle.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
-      subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-      subtitle.trailingAnchor.constraint(equalTo: setupContainer.trailingAnchor, constant: -20),
-      scroll.topAnchor.constraint(equalTo: subtitle.bottomAnchor, constant: 16),
-      scroll.leadingAnchor.constraint(equalTo: setupContainer.leadingAnchor, constant: 20),
-      scroll.trailingAnchor.constraint(equalTo: setupContainer.trailingAnchor, constant: -20),
+      scroll.topAnchor.constraint(equalTo: setupContainer.topAnchor, constant: 12),
+      scroll.centerXAnchor.constraint(equalTo: setupContainer.centerXAnchor),
+      scroll.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
+      {
+        let fit = scroll.widthAnchor.constraint(equalTo: setupContainer.widthAnchor, constant: -40)
+        fit.priority = .defaultHigh
+        return fit
+      }(),
       scroll.bottomAnchor.constraint(equalTo: setupContainer.bottomAnchor),
       stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
       stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
@@ -585,7 +684,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     // A music tab stands on its own and connects HEADLESS, here and in the worker: a prompt it
     // cannot answer fails with a reason instead of waiting in a terminal tab nobody is looking at.
     // The browser is the shared one (MoshFolderBrowserView), the same a project's folder is picked in.
-    setupHost = alias
     setupBrowser?.stop()
     let browser = MoshFolderBrowserView(title: "Pick the music folder")
     browser.onChangeHost = { [weak self] in self?._startSetup() }
@@ -612,7 +710,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
   private func _start(host: String, folder: String) {
     setupBrowser?.stop()
     setupBrowser = nil
-    setupHost = host
     _show(step: .player)
     MoshifyEngine.shared.configure(hostAlias: host, folder: folder, owner: moshroomTabKey)
     MoshLog.log("moshify", "library started in this tab")
@@ -624,6 +721,13 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     guard step == .player else { return }
     let engine = MoshifyEngine.shared
     let state = engine.state
+    let hasTracks = !engine.tracks.isEmpty
+    previousButton.isEnabled = engine.currentTrack != nil
+    nextButton.isEnabled = hasTracks
+    shuffleButton.isEnabled = hasTracks
+    playButton.isEnabled = true
+    playButton.accessibilityLabel = "Play"
+    playButton.setMoshIcon("play.fill", pointSize: 22, weight: .semibold)
 
     // The center status only speaks when the list has nothing to say.
     switch state {
@@ -631,7 +735,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
       statusLabel.text = engine.tracks.isEmpty ? "Connecting…" : nil
       engine.tracks.isEmpty ? spinner.startAnimating() : spinner.stopAnimating()
     case .error(let message):
-      statusLabel.text = message
+      statusLabel.text = hasTracks ? nil : message
       spinner.stopAnimating()
     case .ready where engine.tracks.isEmpty:
       statusLabel.text = "No audio files in this folder yet."
@@ -645,19 +749,36 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     switch state {
     case .playing(let t):
       nowPlayingLabel.text = t.title
-      playButton.setMoshIcon("pause.fill", pointSize: 24, weight: .semibold)
+      playButton.setMoshIcon("pause.fill", pointSize: 22, weight: .semibold)
       playButton.accessibilityLabel = "Pause"
     case .paused(let t):
       nowPlayingLabel.text = t.title
-      playButton.setMoshIcon("play.fill", pointSize: 24, weight: .semibold)
     case .downloading(let t, _):
-      nowPlayingLabel.text = "Fetching \(t.title)…"
-      playButton.setMoshIcon("play.fill", pointSize: 24, weight: .semibold)
-    default:
-      nowPlayingLabel.text = " "
-      playButton.setMoshIcon("play.fill", pointSize: 24, weight: .semibold)
+      nowPlayingLabel.text = "Downloading \(t.title)"
+      playButton.isEnabled = false
+      previousButton.isEnabled = false
+      playButton.accessibilityLabel = "Downloading"
+      playButton.setMoshIcon("arrow.down", pointSize: 20)
+    case .connecting:
+      nowPlayingLabel.text = "Opening library…"
+      playButton.isEnabled = false
+    case .error(let message):
+      nowPlayingLabel.text = hasTracks ? message : "Retry connection"
+      previousButton.isEnabled = false
+      if !hasTracks {
+        playButton.accessibilityLabel = "Retry connection"
+        playButton.setMoshIcon("arrow.clockwise", pointSize: 20, weight: .semibold)
+      }
+    case .ready, .idle:
+      nowPlayingLabel.text = hasTracks ? "\(engine.tracks.count) \(engine.tracks.count == 1 ? "track" : "tracks")" : "Refresh library"
+      if !hasTracks {
+        playButton.accessibilityLabel = "Refresh library"
+        playButton.setMoshIcon("arrow.clockwise", pointSize: 20, weight: .semibold)
+      }
     }
-    if case .playing = state {} else { playButton.accessibilityLabel = "Play" }
+    for button in [previousButton, playButton, nextButton, shuffleButton] {
+      button.alpha = button.isEnabled ? 1 : 0.38
+    }
 
     // Shuffle ON = the one filled-red round key.
     shuffleButton.accessibilityValue = engine.shuffle ? "On" : "Off"
@@ -687,22 +808,38 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     let path = IndexPath(row: row, section: 0)
     // After the reload above, so the row exists to scroll to.
     DispatchQueue.main.async { [weak self] in
-      guard let self, self.step == .player,
-            self.table.numberOfRows(inSection: 0) > row else { return }
-      self.table.scrollToRow(at: path, at: .middle, animated: true)
+      guard let self, self.step == .player, engine.ownerKey == self.moshroomTabKey,
+            engine.currentIndex == row, self.table.numberOfRows(inSection: 0) > row else { return }
+      self.table.scrollToRow(at: path, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
     }
   }
 
+  private func _setPosition(_ elapsed: TimeInterval, duration: TimeInterval) {
+    let known = duration.isFinite && duration > 0 && elapsed.isFinite
+    seekBar.isEnabled = known
+    seekBar.value = known ? Float(elapsed / duration) : 0
+    elapsedLabel.text = Self._clock(elapsed)
+    durationLabel.text = known ? Self._clock(duration) : "–:––"
+    seekBar.accessibilityLabel = "Playback position"
+    seekBar.accessibilityValue = known ? "\(Self._clock(elapsed)) of \(Self._clock(duration))" : "Unavailable"
+  }
+
   private func _syncProgress() {
+    guard step == .player, !seekBar.isTracking else { return }
     let engine = MoshifyEngine.shared
     switch engine.state {
-    case .downloading(_, let frac):
-      progressBar.progress = Float(frac)
+    case .downloading(_, let progress):
+      let fraction = progress.isFinite ? min(1, max(0, progress)) : 0
+      seekBar.isEnabled = false
+      seekBar.value = Float(fraction)
+      elapsedLabel.text = "Download"
+      durationLabel.text = "\(Int(fraction * 100))%"
+      seekBar.accessibilityLabel = "Download progress"
+      seekBar.accessibilityValue = durationLabel.text
     case .playing, .paused:
-      let d = engine.duration
-      progressBar.progress = d > 0 ? Float(engine.elapsed / d) : 0
+      _setPosition(engine.elapsed, duration: engine.duration)
     default:
-      progressBar.progress = 0
+      _setPosition(0, duration: 0)
     }
   }
 
@@ -720,12 +857,27 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   // MARK: table
 
+  #if MOSHROOM_PUBLISHING_OPTION_DEVELOPER
+  private static let sampleTitles = ["Quiet Hours", "Northbound", "After the Rain", "Slow Motion", "Midnight Train",
+                                     "The Last Ferry", "Blue Hour", "Signals", "A Long Way Home", "Daybreak", "Echoes"]
+  #endif
+
   func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    MoshifyEngine.shared.tracks.count
+    #if MOSHROOM_PUBLISHING_OPTION_DEVELOPER
+    if MoshroomStoreCaptureMode.enabled { return Self.sampleTitles.count }
+    #endif
+    return MoshifyEngine.shared.tracks.count
   }
 
   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let cell = tableView.dequeueReusableCell(withIdentifier: MoshifyTrackCell.reuseID, for: indexPath)
+    #if MOSHROOM_PUBLISHING_OPTION_DEVELOPER
+    if MoshroomStoreCaptureMode.enabled {
+      (cell as? MoshifyTrackCell)?.configure(title: Self.sampleTitles[indexPath.row], meta: "3:45 · 8 MB",
+                                             isCurrent: indexPath.row == 2, cached: indexPath.row < 5)
+      return cell
+    }
+    #endif
     let engine = MoshifyEngine.shared
     guard let cell = cell as? MoshifyTrackCell,
           engine.tracks.indices.contains(indexPath.row) else { return cell }
@@ -746,6 +898,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
   }
 
   private static func _clock(_ seconds: TimeInterval) -> String {
+    guard seconds.isFinite, seconds >= 0, seconds < Double(Int.max) else { return "–:––" }
     let total = Int(seconds.rounded())
     let minutes = total / 60, secs = total % 60
     if minutes >= 60 {
@@ -756,6 +909,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell,
                  forRowAt indexPath: IndexPath) {
+    guard !MoshroomStoreCaptureMode.enabled else { return }
     // Reading a length costs a small header read, so only the rows on screen ask for one.
     let engine = MoshifyEngine.shared
     guard engine.tracks.indices.contains(indexPath.row) else { return }
@@ -763,18 +917,31 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
   }
 
   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-    MoshifyEngine.shared.play(at: indexPath.row)
+    let engine = MoshifyEngine.shared
+    guard engine.ownerKey == moshroomTabKey else { return }
+    if case .playing = engine.state, engine.currentIndex == indexPath.row {
+      engine.togglePlayPause()
+    } else {
+      engine.play(at: indexPath.row)
+    }
   }
 
   // The one delete flow: confirm, unlink on the server, only then forget locally.
   private func _confirmDelete(_ track: MoshifyTrack, done: ((Bool) -> Void)? = nil) {
+    let engine = MoshifyEngine.shared
+    let host = Moshify.configuredHost
+    let folder = Moshify.configuredFolder
+    guard engine.ownerKey == moshroomTabKey else { done?(false); return }
     let alert = UIAlertController(
       title: "Delete \"\(track.title)\"?",
       message: "The file is removed from the server. This cannot be undone.",
       preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in done?(false) })
-    alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in
-      MoshifyEngine.shared.deleteTrack(track) { [weak self] errorMessage in
+    alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
+      guard let self, self.step == .player, engine.ownerKey == self.moshroomTabKey,
+            Moshify.configuredHost == host, Moshify.configuredFolder == folder,
+            engine.tracks.contains(track) else { done?(false); return }
+      engine.deleteTrack(track) { [weak self] errorMessage in
         if let errorMessage {
           let oops = UIAlertController(title: "Could not delete", message: errorMessage, preferredStyle: .alert)
           oops.addAction(UIAlertAction(title: "OK", style: .default))
@@ -807,7 +974,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     let engine = MoshifyEngine.shared
     guard engine.tracks.indices.contains(indexPath.row) else { return nil }
     let track = engine.tracks[indexPath.row]
-    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
       UIMenu(children: [
         UIAction(title: "Delete from server", image: UIImage(systemName: "trash"),
                  attributes: .destructive) { [weak self] _ in

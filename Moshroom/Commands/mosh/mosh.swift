@@ -408,7 +408,7 @@ enum MoshError: Error, LocalizedError {
                                    withPTY pty: SSH.SSHClient.PTY? = nil,
                                    folderCheck: (script: String, folder: String, host: String)? = nil) -> AnyPublisher<MoshServerParams, Error> {
     let log = logger.log("bootstrapMoshServer")
-    log.info("Trying bootstrap with sequence: \(sequence), experimental: \(experimentalRemoteIP), family: \(family), args: \(args)")
+    log.info("Trying bootstrap with sequence: \(sequence), experimental: \(experimentalRemoteIP), family: \(String(describing: family)), args: \(args)")
 
     if sequence.isEmpty {
       return Fail(error: MoshError.NoBinaryAvailable).eraseToAnyPublisher()
@@ -696,9 +696,11 @@ enum MoshError: Error, LocalizedError {
     clientLock.unlock()
     // Not running yet (bootstrapping, or between the bootstrap and mosh_main): it must never start.
     // If it starts in between, kill() ends it for real, which lets go just the same.
-    if running {
-      suspend()
+    if running, controlEscape != nil {
+      // The command queue already waits for this child. Never block the UI for its checkpoint.
+      moshroomRequestPark()
     } else {
+      // With the escape disabled there can be no keyboard checkpoint.
       kill()
     }
   }

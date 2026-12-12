@@ -129,7 +129,7 @@ struct CustomSequenceView: View {
     .listStyle(.insetGrouped)
     .moshReadableWidth()
     .moshHubChromeBack(title: "Custom Sequence")
-    .onChange(of: mode) { _ in
+    .onChange(of: mode) {
       input = ""
     }
     .onDisappear {

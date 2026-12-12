@@ -366,7 +366,7 @@ class SpaceController: UIViewController {
       _ = ctrl.removeFromContainer()
     }
     current?.placeToContainer()
-    current?.moshroomClaimTmuxSize()
+    current?.moshroomFocusTmux()
     // All of these are per tab, so they are re-read for the tab that just became visible.
     moshroomSyncLiveButton()
     moshroomUpdateTabLabel()
@@ -383,7 +383,7 @@ class SpaceController: UIViewController {
   /// for the whole run. So whenever the visible page has no input, SpaceController takes the keyboard
   /// back. Never while something is presented — a composer or a Settings field owns it then.
   func moshroomClaimKeyboardIfPageHasNoInput() {
-    guard Moshroom.scratchOnly, presentedViewController == nil else { return }
+    guard presentedViewController == nil else { return }
     let pageHasInput = _currentKey.map { moshroomTabKind(for: $0) == .term } ?? false
     guard !pageHasInput, !isFirstResponder else { return }
     moshroomRestoreKeyboardOwner()
@@ -450,15 +450,13 @@ class SpaceController: UIViewController {
     // quick-connect card out of the way. Only for presses that CARRY CHARACTERS: bare modifier
     // events (the Cmd of a Cmd+Tab app switch, a stray Shift) used to hide the card "on its own"
     // seconds after launch, with nothing re-evaluating it afterwards.
-    if Moshroom.scratchOnly,
-       presses.contains(where: { !($0.key?.characters ?? "").isEmpty }) {
+    if presses.contains(where: { !($0.key?.characters ?? "").isEmpty }) {
       dismissMoshnector()
     }
     // Moshroom: the composer may be presented but its text view not yet first responder (the
     // present hand-off). Route the keystroke straight into it so Mac Catalyst never beeps on the
     // key that lands mid-transition.
-    if Moshroom.scratchOnly,
-       let composer = (presentedViewController as? UINavigationController)?.viewControllers.first as? MoshkitorComposer,
+    if let composer = (presentedViewController as? UINavigationController)?.viewControllers.first as? MoshkitorComposer,
        composer.acceptHardwareKeyInTransition(presses) {
       return
     }
@@ -471,7 +469,7 @@ class SpaceController: UIViewController {
     // typing more opens Moshkitor seeded with what's been typed. Terminal tabs (and the zero-tab
     // state, which keeps its historical behaviour) only: on a music/explorer tab the page's own
     // responders must see the keys — MoshroomKeyboard.handle would swallow them into a nil device.
-    if Moshroom.scratchOnly, presentedViewController == nil, terminalOwnsKeys,
+    if presentedViewController == nil, terminalOwnsKeys,
        MoshroomKeyboard.handle(presses, device: currentDevice, openComposer: { [weak self] seed in self?.openMoshkitor(seed: seed) }) {
       return
     }
@@ -493,11 +491,9 @@ class SpaceController: UIViewController {
 
     // Moshroom: be the first responder so chain-dispatched command actions (config, etc.)
     // still reach SpaceController even though the terminal is keyboard-less.
-    if Moshroom.scratchOnly {
-      moshroomRestoreKeyboardOwner()
-      // Reveal the quick-connect card if the visible shell is a fresh idle prompt as we appear.
-      showMoshnectorIfIdle()
-    }
+    moshroomRestoreKeyboardOwner()
+    // Reveal the quick-connect card if the visible shell is a fresh idle prompt as we appear.
+    showMoshnectorIfIdle()
     DispatchQueue.main.async { [weak self] in self?.moshroomCheckWelcome() }
   }
 
@@ -515,7 +511,7 @@ class SpaceController: UIViewController {
     MoshLog.log("modal", "SpaceController.dismiss invoked (overFullScreen=\(overFull) flag=\(flag) → animated=\(animated))")
     super.dismiss(animated: animated) { [weak self] in
       completion?()
-      guard let self, Moshroom.scratchOnly else { return }
+      guard let self else { return }
       // Opening a surface lets go of the terminal's input (and a window regaining key while one was
       // up blurs it); with nothing in front any more, it takes it back. Taps, selection and Cmd+C
       // on the terminal all need it.
@@ -595,7 +591,6 @@ class SpaceController: UIViewController {
   // the house ground — is re-asserted on every surface, so the screen stays ONE flat shade
   // instead of the page painting a different black than the strips.
   @objc private func _syncTerminalBackground() {
-    guard Moshroom.scratchOnly else { return }
     let termBg = currentTerm()?.termView.backgroundColor
     let bg = (termBg != nil && termBg != .clear) ? termBg!
       : (view.backgroundColor ?? .moshroomBackground)
@@ -614,13 +609,11 @@ class SpaceController: UIViewController {
     // The web view is ready and the session exists at the moshroom> prompt — reveal the quick-connect
     // card if this terminal is a fresh, idle, unconnected shell (kept hidden otherwise). This is the
     // trigger that has reliably worked; the prompt-ready notification is an extra, later re-check.
-    if Moshroom.scratchOnly {
-      // A (re)loaded web view can grab first responder (AppKit hands it to the fresh WKContentView —
-      // seen after the jettison-recovery reload): hardware keys would then type into the page instead
-      // of reaching the composer probe. Take it back whenever the terminal is the frontmost thing.
-      if presentedViewController == nil { moshroomRestoreKeyboardOwner() }
-      showMoshnectorIfIdle()
-    }
+    // A (re)loaded web view can grab first responder (AppKit hands it to the fresh WKContentView —
+    // seen after the jettison-recovery reload): hardware keys would then type into the page instead
+    // of reaching the composer probe. Take it back whenever the terminal is the frontmost thing.
+    if presentedViewController == nil { moshroomRestoreKeyboardOwner() }
+    showMoshnectorIfIdle()
   }
 
   // The shell just printed its `moshroom>` prompt — i.e. it is sitting idle and unconnected right now.
@@ -628,7 +621,6 @@ class SpaceController: UIViewController {
   // so no polling or web-view timing is involved: the card appears whenever the terminal is genuinely
   // at an idle local prompt, and `showMoshnectorIfIdle` keeps it hidden for a connected ssh/mosh session.
   @objc private func _moshnectorPromptReady() {
-    guard Moshroom.scratchOnly else { return }
     // The shell just printed its moshroom> prompt — it is idle and unconnected right now. Re-evaluate
     // and reveal the quick-connect card (kept hidden for a connected ssh/mosh session).
     showMoshnectorIfIdle()
@@ -660,7 +652,7 @@ class SpaceController: UIViewController {
       // never hidden behind the round buttons — with extra breathing room up top.
       // On the Mac there ARE no bottom quick-keys (hardware keyboard + tap dispatch cover
       // everything), so no strip is reserved at all — the terminal runs to the bottom, kept
-      // off the very edge only by LayoutConstraintManager's small uniform margin.
+      // off the very edge only by the terminal’s small uniform margin.
       #if targetEnvironment(macCatalyst)
       let bottomStrip: CGFloat = 0
       #else
@@ -969,6 +961,7 @@ class SpaceController: UIViewController {
     _showOnlyCurrentTerminal()
 
     currentTerm()?.resumeIfNeeded()
+    currentTerm()?.moshroomFocusTmux()
 
     if view.window === KBTracker.shared.input?.window {
       KBTracker.shared.input?.reportStateWithSelection()
@@ -989,10 +982,10 @@ class SpaceController: UIViewController {
     // On the Mac a window that was only behind others never goes to the background, so this is the
     // only "coming back" there (see moshroomBeginCatchUp).
     currentTerm()?.moshroomBeginCatchUp()
-    currentTerm()?.moshroomClaimTmuxSize()
+    currentTerm()?.moshroomFocusTmux()
     // Coming back to the app (Cmd+Tab, window switch) must re-evaluate the quick-connect card:
     // it is one more idempotent reveal trigger, same contract as viewDidAppear and prompt-ready.
-    if Moshroom.scratchOnly { showMoshnectorIfIdle() }
+    showMoshnectorIfIdle()
     moshroomRestoreKeyboardOwner()
     // The first-run tour may have been asked for before the scene was active (a launch with no
     // tabs has no prompt to ask again). Idempotent.
@@ -1618,7 +1611,8 @@ extension SpaceController {
   }
 
   @objc func showConfigAction() {
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
       self.moshroomDirectInput.resignFirstResponder()
       self.currentTerm()?.resignInput()
       let navCtrl = UINavigationController()
@@ -2042,14 +2036,15 @@ extension SpaceController {
       return
     }
     let message = term.moshroomIsTmuxSession
-      ? "Attaches this tab to the same tmux session again. For a connection that stopped answering."
+      ? "This tab reconnects automatically. Retry now to rejoin the same tmux session or sign in again."
       : "Starts a new mosh session in this tab. For a connection that stopped answering."
     // A project's tab reconnects to the project ("host · project"), the same name the pill shows.
     let sheet = UIAlertController(title: "Reconnect to \(term.moshroomConnectionTitle ?? host)?",
                                   message: message,
                                   preferredStyle: .actionSheet)
-    sheet.addAction(UIAlertAction(title: "Reconnect", style: .default) { [weak term] _ in
-      term?.moshroomReconnect()
+    sheet.addAction(UIAlertAction(title: "Reconnect", style: .default) { [weak self, weak term] _ in
+      guard let term, self?.currentTerm() === term, term.moshroomReconnectHost == host else { return }
+      term.moshroomReconnect()
     })
     sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     sheet.popoverPresentationController?.sourceView = pill
@@ -2059,7 +2054,12 @@ extension SpaceController {
 
   func moshroomSwitch(toTab key: UUID) {
     dismissMoshnector()
-    guard key != _currentKey, _viewportsKeys.contains(key) else { return }
+    guard _viewportsKeys.contains(key) else { return }
+    if key == _currentKey {
+      currentTerm()?.resumeIfNeeded()
+      currentTerm()?.moshroomFocusTmux()
+      return
+    }
     _show(.tab(key))
   }
 

@@ -28,14 +28,6 @@
 
 extern NSString *const MoshAppearanceChanged;
 
-typedef NS_ENUM(NSInteger, MoshLayoutMode) {
-  MoshLayoutModeDefault = 0,
-  MoshLayoutModeFill, // Fit screen
-  MoshLayoutModeCover, //  Cover screen
-  MoshLayoutModeSafeFit, // Honors safe layout guides
-};
-
-
 @interface MoshroomDefaults : NSObject <NSSecureCoding>
 
 @property (nonatomic, strong) NSString *themeName;
@@ -46,7 +38,6 @@ typedef NS_ENUM(NSInteger, MoshLayoutMode) {
 @property (nonatomic) BOOL cursorBlink;
 @property (nonatomic) NSUInteger enableBold;
 @property (nonatomic) BOOL boldAsBright;
-@property (nonatomic) MoshLayoutMode layoutMode;
 @property (nonatomic) BOOL disableCustomKeyboards;
 @property (nonatomic) BOOL playSoundOnBell;
 @property (nonatomic) BOOL notificationOnBellUnfocused;
@@ -76,7 +67,6 @@ typedef NS_ENUM(NSInteger, MoshLayoutMode) {
 + (BOOL)disableCustomKeyboards;
 + (void)saveGlobalSSHConfig;
 + (NSString*)defaultUserName;
-+ (MoshLayoutMode)layoutMode;
 + (BOOL)isPlaySoundOnBellOn;
 + (BOOL)isNotificationOnBellUnfocusedOn;
 + (BOOL)hapticFeedbackOnBellOff;

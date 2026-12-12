@@ -100,7 +100,7 @@ final class MoshroomDirectKeysBar: UIView {
         input.sendSpecial(bytes)
       })
     }
-    var pasteConfig = UIPasteControl.Configuration()
+    let pasteConfig = UIPasteControl.Configuration()
     pasteConfig.displayMode = .iconOnly
     let paste = UIPasteControl(configuration: pasteConfig)
     paste.target = input
@@ -861,7 +861,7 @@ final class MoshtabsController: UIViewController {
 
     let close = moshButton()
     close.setMoshIcon("xmark", pointSize: 13, weight: .semibold, color: active ? UIColor(white: 1, alpha: 0.85) : MoshxploreStyle.gray)
-    close.accessibilityLabel = "Close tab"
+    close.accessibilityLabel = "Close \(tab.title)"
     close.accessibilityIdentifier = "tabs.close." + tab.key.uuidString
     close.translatesAutoresizingMaskIntoConstraints = false
     close.widthAnchor.constraint(equalToConstant: 44).isActive = true
@@ -955,7 +955,7 @@ final class MoshtabsController: UIViewController {
   private func _dismiss() {
     let space = self.space
     navigationController?.dismiss(animated: false) {
-      guard let space, Moshroom.scratchOnly else { return }
+      guard let space else { return }
       space.moshroomRestoreKeyboardOwner()
       space.showMoshnectorIfIdle()
     }

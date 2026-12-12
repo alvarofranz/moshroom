@@ -24,13 +24,6 @@
 import UIKit
 import UniformTypeIdentifiers
 
-// Moshroom-wide feature flag. Set to false to fall back to stock terminal input
-// (on-terminal keyboard + SmartKeys bar).
-enum Moshroom {
-  // The terminal is input-less: a tap opens the Moshkitor composer instead of the keyboard.
-  static let scratchOnly = true
-}
-
 // MARK: - The Moshkitor composer window
 
 final class MoshkitorComposer: UIViewController, UITextViewDelegate {
@@ -81,6 +74,7 @@ final class MoshkitorComposer: UIViewController, UITextViewDelegate {
   // Fired with the final command as it's written to the terminal, so SpaceController can notice an
   // `ssh`/`mosh` connect and record its host as the next upload target.
   var onSend: ((String) -> Void)?
+  var canSendToTmux: (() -> Bool)?
 
   // Local built-ins (ssh, mosh, help…) mean something only at this tab's own fresh prompt.
   private let offersLocalCommands: Bool
@@ -609,12 +603,21 @@ final class MoshkitorComposer: UIViewController, UITextViewDelegate {
   // Send: if there are no attachments, write the text straight away. Otherwise upload every
   // attachment first (with a "Uploading N of M" overlay), then write the command — each inline
   // chip swapped for its remote path. Any failure drops you back in the editor, nothing lost.
+  private func _checkDestination() -> Bool {
+    guard canSendToTmux?() == false else { return true }
+    _endSending()
+    _composerAlert(title: "Session unavailable",
+                   message: "Your draft is here. Return to this tab and wait for it to reconnect before sending.")
+    return false
+  }
+
   @objc private func sendAndClose() {
     guard !isSending else { return }
     guard device != nil else {
       _composerAlert(title: "No active session", message: "This tab's session has ended. Open a new tab to send.")
       return
     }
+    guard _checkDestination() else { return }
     let attachments = _attachments()
     if attachments.isEmpty {
       isSending = true
@@ -708,6 +711,7 @@ final class MoshkitorComposer: UIViewController, UITextViewDelegate {
     // Bail if the composer is gone / closing / cancelled mid-upload, so a command never fires after
     // the fact and a late completion can't silently resume an already-cancelled send.
     guard isSending, !isClosing, view.window != nil, device != nil else { _endSending(); return }
+    guard _checkDestination() else { return }
     if index >= attachments.count {
       // Same content stages under the same name, so another tab's draft may hold this very file.
       let stillUsed = Self._draftAttachmentURLs(excluding: tabKey)
@@ -1578,6 +1582,9 @@ extension SpaceController {
                                        connectedHost: currentTerm()?.moshroomUploadHost,
                                        offersLocalCommands: currentTerm()?.moshroomIsFreshShell ?? true,
                                        pasteOnAppear: pasteOnOpen)
+      if let term = currentTerm(), term.moshroomIsTmuxSession, !device.readingLine {
+        composer.canSendToTmux = { [weak term] in term?.moshroomTmuxReadyForInput == true }
+      }
       composer.onSend = { [weak self] command in
         // The user ran something in this tab → the terminal now has content; don't pop Quick Connect back.
         self?.currentTerm()?.moshroomUserHasInteracted = true

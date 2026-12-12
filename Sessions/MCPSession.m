@@ -171,7 +171,8 @@
 // NO once there is nothing to attach to any more. Command queue only.
 - (BOOL)_moshroomRunTmuxSession
 {
-  NSUInteger wakes = 0;
+  // A tmux child only parks in response to suspension. Repeated trips to
+  // the foreground can all land in this loop, even hours apart.
   while ([@"tmux" isEqualToString:self.sessionParams.childSessionType]
          && [self.sessionParams.childSessionParams isKindOfClass:[TmuxParams class]]
          && ((TmuxParams *)self.sessionParams.childSessionParams).sessionName.length > 0) {
@@ -180,10 +181,6 @@
     }
     if (self.moshroomSuspended) {
       return YES;
-    }
-    // A child that parks the instant it starts, again and again, must not spin here.
-    if (++wakes > 8) {
-      break;
     }
     TmuxParams *tmuxParams = (TmuxParams *)self.sessionParams.childSessionParams;
     MoshroomTmux *tmux = nil;
@@ -261,20 +258,11 @@
   // attaches again, or, with no child running, the session's attach loop runs.
   if ([@"tmux" isEqualToString:self.sessionParams.childSessionType]) {
     Session *tmuxChild = [self _currentChild];
-    if ([tmuxChild isKindOfClass:[MoshroomTmux class]]) {
+    if (![tmuxChild isKindOfClass:[MoshroomTmux class]] || self.moshroomSuspended) {
+      [self moshroomResume];
+    } else {
       [(MoshroomTmux *)tmuxChild moshroomReconnectNow];
-      return;
     }
-    dispatch_async(_cmdQueue, ^{
-      if ([self _currentChild] != nil || ![@"tmux" isEqualToString:self.sessionParams.childSessionType]) {
-        return;
-      }
-      [self setActiveSession];
-      if ([self _moshroomRunTmuxSession] || [self _moshroomRunReconnectIfAsked]) {
-        return;
-      }
-      [self _moshroomBackAtPrompt];
-    });
     return;
   }
   @synchronized (self) {
@@ -339,15 +327,25 @@
   });
 }
 
-// The terminal view was rebuilt and shows nothing. A mosh session holds the whole screen itself, so it
-// owns the repaint: a running client redraws locally, a parked one paints everything when it wakes.
-// Answers YES when that has it covered; NO sends the caller to its resize nudge instead.
-- (void)moshroomClaimTmuxSize
+// Check only the focused tab and reclaim its shared window size if necessary.
+- (void)moshroomFocusTmux
+{
+  if (![@"tmux" isEqualToString:self.sessionParams.childSessionType]) return;
+  Session *child = [self _currentChild];
+  // The registry can already consider the tab awake while its detach finishes.
+  // Resume on the serial command queue so this never starts a second child.
+  if (!child || self.moshroomSuspended) {
+    [self moshroomResume];
+  }
+  if ([child isKindOfClass:[MoshroomTmux class]]) {
+    [(MoshroomTmux *)child moshroomDidFocus];
+  }
+}
+
+- (BOOL)moshroomTmuxReadyForInput
 {
   Session *child = [self _currentChild];
-  if ([child isKindOfClass:[MoshroomTmux class]]) {
-    [(MoshroomTmux *)child moshroomClaimSize];
-  }
+  return [child isKindOfClass:[MoshroomTmux class]] && ((MoshroomTmux *)child).moshroomReadyForInput;
 }
 
 - (BOOL)moshroomTmuxPaste:(NSString *)text submit:(BOOL)submit completion:(void (^)(void))completion

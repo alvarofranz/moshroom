@@ -24,12 +24,7 @@
 import Foundation
 import UIKit
 
-// Moshroom runs keyboard-less (`Moshroom.scratchOnly`): `SmarterTermInput` never becomes first
-// responder, so this on-screen smart-keyboard accessory is never displayed. Its whole render path —
-// the three `KBSection`s, the scrolling key views, per-device `KBLayout`/`KBSizes`, the repeat
-// timers and the `KBKeyViewDelegate` plumbing — was dead code and has been removed (along with the
-// `KBKey*` / `KBSection` / `KBLayout` / `KBSizes` files). What remains is only the minimal surface
-// that `SmarterTermInput` / `KBProxy` / `KBAccessoryView` still touch on the never-shown `kbView`.
+// Legacy input plumbing still expects an accessory. Composer and Direct own the visible keyboard.
 class KBView: UIView {
 
   weak var keyInput: SmarterTermInput? = nil
