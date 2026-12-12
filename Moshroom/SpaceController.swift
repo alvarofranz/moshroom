@@ -110,7 +110,8 @@ class SpaceController: UIViewController {
     if MoshroomDevelopment.enabled("direct-probe"), currentDevice != nil {
       moshroomDirectInput.becomeFirstResponder()
     } else if moshroomCanTypeDirect,
-              MoshroomTyping.shared.hardwareKeyboard || moshroomDirectInput.wantsSoftKeyboard {
+              moshroomDirectInput.wantsSoftKeyboard ||
+              (MoshroomTyping.shared.hardwareKeyboard && !moshroomFreshOverlayIsVisible) {
       moshroomDirectInput.becomeFirstResponder()
       moshroomPositionDirectInput()
     } else {
@@ -175,10 +176,8 @@ class SpaceController: UIViewController {
     if moshroomDirectInput.isFirstResponder, MoshroomTyping.shared.isDirect,
        !MoshroomTyping.shared.hardwareKeyboard, !directKeyboardFrame.isNull, let window = view.window {
       let rect = view.convert(window.convert(directKeyboardFrame, from: window.screen.coordinateSpace), from: window)
-      // Floating/undocked keyboards do not occupy the full bottom edge.
-      if rect.maxY >= view.bounds.maxY - 1, rect.width >= view.bounds.width * 0.8, rect.minY < view.bounds.maxY {
-        bottom = max(56, view.bounds.maxY - rect.minY + 4 - view.safeAreaInsets.bottom)
-      }
+      let height = MoshroomKeyboardGeometry.dockedHeight(rect, in: view.bounds)
+      bottom = max(56, height + 4 - view.safeAreaInsets.bottom)
     }
     let constant = -bottom
     if moshroomTerminalBottom?.constant != constant {

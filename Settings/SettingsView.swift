@@ -51,15 +51,33 @@ struct SettingsView: View {
       case .help: return "questionmark.circle"
       }
     }
+  }
 
-    var keywords: String {
+  private enum Item: String, CaseIterable {
+    case hosts = "hosts projects ssh tmux mosh server address port"
+    case keys = "keys certificates ssh identity passkey"
+    case agent = "default agent ssh forwarding"
+    case typing = "typing keyboard composer automatic direct"
+    case style = "style appearance theme font size colors"
+    case keyboard = "keyboard shortcuts bindings"
+    case notifications = "notifications bell"
+    case editor = "moshxplore editor text size"
+    case music = "moshify cache audio storage"
+    case security = "lock password face id touch id passcode biometric"
+    case sync = "sync keychain secrets 2fa snippets"
+    case tour = "welcome tour onboarding setup"
+    case about = "version licenses"
+    case support = "support guide documentation"
+    case logs = "export logs diagnostics"
+
+    var category: Category {
       switch self {
-      case .connect: return "hosts projects ssh tmux mosh keys certificates default agent"
-      case .terminal: return "typing keyboard shortcuts composer automatic direct style theme font size notifications bell"
-      case .tools: return "moshxplore editor text size moshify cache audio storage"
-      case .security: return "lock password face id touch id passcode biometric"
-      case .sync: return "sync keychain secrets 2fa snippets"
-      case .help: return "welcome tour support export logs version licenses diagnostics"
+      case .hosts, .keys, .agent: return .connect
+      case .typing, .style, .keyboard, .notifications: return .terminal
+      case .editor, .music: return .tools
+      case .security: return .security
+      case .sync: return .sync
+      case .tour, .about, .support, .logs: return .help
       }
     }
   }
@@ -88,7 +106,7 @@ struct SettingsView: View {
   }
 
   private func categoryButton(_ category: Category?) -> some View {
-    let selected = category == selection && query.isEmpty
+    let selected = category == selection && searchWords.isEmpty
     return Button {
       query = ""
       selection = category
@@ -110,11 +128,18 @@ struct SettingsView: View {
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
+  private var searchWords: [Substring] {
+    query.split { $0.isWhitespace || $0 == "&" }
+  }
+
+  private func matches(_ item: Item) -> Bool {
+    let text = item.category.rawValue + " " + item.rawValue
+    return searchWords.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+  }
+
   private func visible(_ category: Category, wide: Bool) -> Bool {
-    let words = query.split(whereSeparator: \.isWhitespace)
-    guard !words.isEmpty else { return !wide || selection == nil || selection == category }
-    let text = category.rawValue + " " + category.keywords
-    return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
+    if searchWords.isEmpty { return !wide || selection == nil || selection == category }
+    return Item.allCases.contains { $0.category == category && matches($0) }
   }
 
   var onClose: () -> Void = {}
@@ -204,20 +229,26 @@ struct SettingsView: View {
 
   private var connectionsSection: some View {
     Section {
-      Row {
-        Label("Hosts & Projects", systemImage: "server.rack")
-      } details: {
-        HostListView()
+      if matches(.hosts) {
+        Row {
+          Label("Hosts & Projects", systemImage: "server.rack")
+        } details: {
+          HostListView()
+        }
       }
-      Row {
-        Label("Keys & Certificates", systemImage: "key")
-      } details: {
-        KeyListView()
+      if matches(.keys) {
+        Row {
+          Label("Keys & Certificates", systemImage: "key")
+        } details: {
+          KeyListView()
+        }
       }
-      Row {
-        Label("Default Agent", systemImage: "key.viewfinder")
-      } details: {
-        DefaultAgentSettingsView()
+      if matches(.agent) {
+        Row {
+          Label("Default Agent", systemImage: "key.viewfinder")
+        } details: {
+          DefaultAgentSettingsView()
+        }
       }
     } header: {
       Text(Category.connect.rawValue)
@@ -226,31 +257,39 @@ struct SettingsView: View {
 
   private var terminalSection: some View {
     Section {
-      Picker(selection: Binding(get: { typing.mode }, set: { typing.select($0) })) {
-        ForEach(MoshroomTypingMode.allCases) { mode in Text(mode.title).tag(mode) }
-      } label: {
-        Label("Typing", systemImage: "keyboard")
+      if matches(.typing) {
+        Picker(selection: Binding(get: { typing.mode }, set: { typing.select($0) })) {
+          ForEach(MoshroomTypingMode.allCases) { mode in Text(mode.title).tag(mode) }
+        } label: {
+          Label("Typing", systemImage: "keyboard")
+        }
+        .id(typing.mode) // Refresh Catalyst's native popup after a choice in the covering tour.
+        .accessibilityIdentifier("settings.typing")
+        Text(typing.mode.detail)
+          .font(.footnote)
+          .foregroundColor(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
-      .id(typing.mode) // Refresh Catalyst's native popup after a choice in the covering tour.
-      .accessibilityIdentifier("settings.typing")
-      Text(typing.mode.detail)
-        .font(.footnote)
-        .foregroundColor(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      Row {
-        Label("Theme & Font", systemImage: "paintpalette")
-      } details: {
-        StyleCustomizationView()
+      if matches(.style) {
+        Row {
+          Label("Theme & Font", systemImage: "paintpalette")
+        } details: {
+          StyleCustomizationView()
+        }
       }
-      Row {
-        Label("Keyboard", systemImage: "keyboard")
-      } details: {
-        KBConfigView(config: KBTracker.shared.loadConfig())
+      if matches(.keyboard) {
+        Row {
+          Label("Keyboard", systemImage: "keyboard")
+        } details: {
+          KBConfigView(config: KBTracker.shared.loadConfig())
+        }
       }
-      Row {
-        Label("Notifications", systemImage: "bell")
-      } details: {
-        MoshNotificationsView()
+      if matches(.notifications) {
+        Row {
+          Label("Notifications", systemImage: "bell")
+        } details: {
+          MoshNotificationsView()
+        }
       }
     } header: {
       Text(Category.terminal.rawValue)
@@ -259,14 +298,20 @@ struct SettingsView: View {
 
   private var toolsSection: some View {
     Section {
-      adjustment("Editor text size", icon: "textformat.size", value: $_moshxploreTextSize,
-                 range: MoshxploreStyle.textSizeRange, unit: "px")
-      adjustment("Music cache", icon: "music.note", value: $_moshifyCacheGB,
-                 range: 1...8, unit: "GB")
+      if matches(.editor) {
+        adjustment("Editor text size", icon: "textformat.size", value: $_moshxploreTextSize,
+                   range: MoshxploreStyle.textSizeRange, unit: "px")
+      }
+      if matches(.music) {
+        adjustment("Music cache", icon: "music.note", value: $_moshifyCacheGB,
+                   range: 1...8, unit: "GB")
+      }
     } header: {
       Text(Category.tools.rawValue)
     } footer: {
-      Text("All music libraries share this space. The least recently played tracks leave the cache first.")
+      if matches(.music) {
+        Text("All music libraries share this space. The least recently played tracks leave the cache first.")
+      }
     }
   }
 
@@ -412,34 +457,45 @@ struct SettingsView: View {
 
   private var helpSection: some View {
     Section {
-      Button(action: onWelcomeTour) {
-        Label("Welcome Tour", systemImage: "sparkles")
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-      }
-      .moshCatalystPlainButtons()
-      .accessibilityIdentifier("settings.welcome-tour")
-      RowWithStoryBoardId(content: {
-        HStack {
-          Label("About", systemImage: "questionmark.circle")
-          Spacer()
-          Text(_moshroomVersion).foregroundColor(.secondary)
+      if matches(.tour) {
+        Button(action: onWelcomeTour) {
+          Label("Welcome Tour", systemImage: "sparkles")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-      }, storyBoardId: "MoshAboutViewController")
-
-      Row {
-        Label("Support", systemImage: "book")
-      } details: {
-        SupportView()
+        .moshCatalystPlainButtons()
+        .accessibilityIdentifier("settings.welcome-tour")
       }
-
-      ShareLink(item: MoshLog.fileURL) {
-        Label("Export Logs", systemImage: "square.and.arrow.up")
+      if matches(.about) {
+        NavButton { _ in
+          UIStoryboard(name: "Settings", bundle: nil).instantiateViewController(identifier: "MoshAboutViewController")
+        } content: {
+          HStack {
+            Label("About", systemImage: "questionmark.circle")
+            Spacer()
+            Text(_moshroomVersion).foregroundColor(.secondary)
+            Chevron().accessibilityHidden(true)
+          }
+        }
+      }
+      if matches(.support) {
+        Row {
+          Label("Support", systemImage: "book")
+        } details: {
+          SupportView()
+        }
+      }
+      if matches(.logs) {
+        ShareLink(item: MoshLog.fileURL) {
+          Label("Export Logs", systemImage: "square.and.arrow.up")
+        }
       }
     } header: {
       Text(Category.help.rawValue)
     } footer: {
-      Text("Export diagnostic logs to troubleshoot a connection. Review the file before sharing it.")
+      if matches(.logs) {
+        Text("Export diagnostic logs to troubleshoot a connection. Review the file before sharing it.")
+      }
     }
   }
 

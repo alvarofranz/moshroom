@@ -28,6 +28,8 @@ import UIKit
 final class MoshroomDirectKeysBar: UIView {
   private weak var input: MoshroomDirectInput?
   private let control = UIButton(type: .custom)
+  private let scroll = UIScrollView()
+  private lazy var keyWidth = control.widthAnchor.constraint(equalToConstant: 44)
   private var lastControlTap = Date.distantPast
 
   init(input: MoshroomDirectInput) {
@@ -35,14 +37,13 @@ final class MoshroomDirectKeysBar: UIView {
     super.init(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
     autoresizingMask = [.flexibleWidth]
     backgroundColor = .secondarySystemBackground
-    let scroll = UIScrollView()
     scroll.showsHorizontalScrollIndicator = false
     let row = UIStackView()
     row.axis = .horizontal
-    row.spacing = 2
+    row.distribution = .fillEqually
     let fixed = UIStackView()
     fixed.axis = .horizontal
-    fixed.spacing = 2
+    fixed.distribution = .fillEqually
     for view in [scroll, row, fixed] { view.translatesAutoresizingMaskIntoConstraints = false }
     addSubview(scroll)
     scroll.addSubview(row)
@@ -63,7 +64,6 @@ final class MoshroomDirectKeysBar: UIView {
       button.accessibilityLabel = label
       if label == "Hide keyboard" { button.accessibilityIdentifier = "terminal.hideKeyboard" }
       if label == "Open composer" { button.accessibilityIdentifier = "terminal.openComposer" }
-      button.widthAnchor.constraint(equalToConstant: 44).isActive = true
       button.addAction(UIAction { _ in action() }, for: .touchUpInside)
       return button
     }
@@ -78,7 +78,7 @@ final class MoshroomDirectKeysBar: UIView {
     control.setTitle("Ctrl", for: .normal)
     control.accessibilityLabel = "Control"
     control.accessibilityHint = "Tap for the next character. Double-tap to lock."
-    control.widthAnchor.constraint(equalToConstant: 44).isActive = true
+    keyWidth.isActive = true
     control.addAction(UIAction { [weak self] _ in
       guard let self, let input = self.input else { return }
       let doubleTap = Date().timeIntervalSince(self.lastControlTap) < 0.35
@@ -105,21 +105,21 @@ final class MoshroomDirectKeysBar: UIView {
     let paste = UIPasteControl(configuration: pasteConfig)
     paste.target = input
     paste.accessibilityLabel = "Paste"
-    paste.widthAnchor.constraint(equalToConstant: 44).isActive = true
     row.addArrangedSubview(paste)
     fixed.addArrangedSubview(button("", symbol: "square.and.pencil", label: "Open composer") { [weak input] in input?.owner?.openMoshkitor() })
     fixed.addArrangedSubview(button("", symbol: "keyboard.chevron.compact.down", label: "Hide keyboard") { [weak input] in input?.owner?.moshroomHideDirectKeyboard() })
     NSLayoutConstraint.activate([
-      scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+      fixed.widthAnchor.constraint(equalToConstant: 88),
+      scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 2),
       scroll.topAnchor.constraint(equalTo: topAnchor, constant: 2),
       scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
-      scroll.trailingAnchor.constraint(equalTo: fixed.leadingAnchor, constant: -4),
+      scroll.trailingAnchor.constraint(equalTo: fixed.leadingAnchor, constant: -2),
       row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
       row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
       row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
       row.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
       row.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-      fixed.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+      fixed.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -2),
       fixed.topAnchor.constraint(equalTo: scroll.topAnchor),
       fixed.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
     ])
@@ -127,6 +127,20 @@ final class MoshroomDirectKeysBar: UIView {
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
   override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 48) }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    // Reserve room for all four arrows in portrait. Paste is one swipe away on
+    // narrower screens. Avoid slicing through a symbol at the fixed buttons.
+    let available = scroll.bounds.width
+    guard available > 0 else { return }
+    let columns = min(8, max(1, floor(available / 40)))
+    let width = min(48, available / columns)
+    if abs(keyWidth.constant - width) > 0.01 {
+      keyWidth.constant = width
+      scroll.setContentOffset(.zero, animated: false)
+    }
+  }
+
   func updateControl() {
     let selected = input?.controlLatched == true || input?.controlLocked == true
     control.configuration?.baseForegroundColor = selected ? .moshroomTint : .label

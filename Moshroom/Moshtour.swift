@@ -281,6 +281,7 @@ struct MoshtourView: View {
         }
         .buttonStyle(.plain).moshCatalystPlainButtons()
         .disabled(model.simulatedEmpty)
+        .accessibilityIdentifier("tour.keys")
       }
       note("Find this tour again in Settings › Welcome Tour.", symbol: "sparkles")
     default:
@@ -614,7 +615,7 @@ extension SpaceController {
           })
         })
       } else {
-        content = UIHostingController(rootView: NavView(navController: nav) { KeyListView() })
+        content = UIHostingController(rootView: NavView(navController: nav) { KeyListView(startSetup: true) })
       }
       nav.setViewControllers([settings, content], animated: false)
       return nav

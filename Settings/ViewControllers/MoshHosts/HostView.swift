@@ -33,90 +33,64 @@ struct FormLabel: View {
   }
 }
 
-struct Field: View {
-  private let _id: String
-  private let _label: String
-  private let _placeholder: String
-  @Binding private var value: String
-  private let _next: String?
-  private let _secureTextEntry: Bool
-  private let _enabled: Bool
-  private let _kbType: UIKeyboardType
+private struct Field: View {
+  let label: String
+  @Binding var value: String
+  let next: String?
+  let placeholder: String
+  let id: String
+  let keyboard: UIKeyboardType
+  let autofocus: Bool
+  let password: Bool
+  @State private var revealPassword = false
+  @Environment(\.dynamicTypeSize) private var size
 
-  init(_ label: String, _ value: Binding<String>, next: String, placeholder: String, id: String? = nil, secureTextEntry: Bool = false, enabled: Bool = true, kbType: UIKeyboardType = .default) {
-    _id = id ?? label
-    _label = label
-    _value = value
-    _placeholder = placeholder
-    _next = next
-    _secureTextEntry = secureTextEntry
-    _enabled = enabled
-    _kbType = kbType
+  init(_ label: String, _ value: Binding<String>, next: String?, placeholder: String,
+       id: String? = nil, kbType: UIKeyboardType = .default,
+       autofocus: Bool = false, password: Bool = false) {
+    self.label = label
+    self._value = value
+    self.next = next
+    self.placeholder = placeholder
+    self.id = id ?? label
+    self.keyboard = kbType
+    self.autofocus = autofocus
+    self.password = password
   }
 
   var body: some View {
-    HStack {
-      FormLabel(text: _label)
-      FixedTextField(
-        _placeholder,
-        text: $value,
-        id: _id,
-        nextId: _next,
-        secureTextEntry: _secureTextEntry,
-        keyboardType: _kbType,
-        autocorrectionType: .no,
-        autocapitalizationType: .none,
-        enabled: _enabled
-      )
-    }
-  }
-}
-
-struct FieldPassword: View {
-  private let _label: String
-  private let _placeholder: String
-  @Binding private var value: String
-  private let _next: String?
-  private let _enabled: Bool
-  @State private var _showPassword: Bool = false
-
-  init(_ label: String, _ value: Binding<String>, next: String, placeholder: String, enabled: Bool = true) {
-    _label = label
-    _value = value
-    _placeholder = placeholder
-    _next = next
-    _enabled = enabled
-  }
-
-  var body: some View {
-    HStack {
-      FormLabel(text: _label)
-      FixedTextField(
-        _placeholder,
-        text: $value,
-        id: _label,
-        nextId: _next,
-        secureTextEntry: !_showPassword,
-        keyboardType: .default,
-        autocorrectionType: .no,
-        autocapitalizationType: .none,
-        enabled: _enabled
-      )
-      Button(action: {
-        _showPassword.toggle()
-      }) {
-        Image(systemName: _showPassword ? "eye.slash.fill" : "eye.fill")
-          .foregroundColor(.secondary)
+    let layout = size.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout())
+    layout {
+      FormLabel(text: label).accessibilityHidden(true)
+      HStack {
+        FixedTextField(
+          placeholder, text: $value, id: id, label: label, nextId: next,
+          secureTextEntry: password && !revealPassword, keyboardType: keyboard,
+          autocorrectionType: .no, autocapitalizationType: .none, autofocus: autofocus
+        )
+        .frame(minHeight: 44)
+        if password {
+          Button {
+            revealPassword.toggle()
+          } label: {
+            Image(systemName: revealPassword ? "eye.slash.fill" : "eye.fill")
+              .foregroundColor(.secondary)
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(revealPassword ? "Hide password" : "Show password")
+        }
       }
-      .buttonStyle(PlainButtonStyle())
-      .disabled(!_enabled)
     }
+    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
   }
 }
 
 struct FieldSSHKey: View {
   @Binding var value: [String]
-  var enabled: Bool = true
   var hasSSHKey: Bool
 
   var body: some View {
@@ -137,7 +111,7 @@ struct FieldSSHKey: View {
         }
       },
       details: {
-        KeyPickerView(currentKey: enabled ? $value : .constant(value), multipleSelection: false)
+        KeyPickerView(currentKey: $value, multipleSelection: false)
       }
     )
   }
@@ -148,7 +122,6 @@ fileprivate struct FieldMoshCustomOptions: View {
   @Binding var prediction: MoshMoshPrediction
   @Binding var overwrite: Bool
   @Binding var experimentalIP: MoshMoshExperimentalIP
-  var enabled: Bool
 
   var body: some View {
     Row(
@@ -156,14 +129,13 @@ fileprivate struct FieldMoshCustomOptions: View {
         HStack {
           FormLabel(text: "Advanced")
           Spacer()
-          //Text(prediction.label + "...").font(.system(.subheadline)).foregroundColor(.secondary)
         }
       },
       details: {
         MoshCustomOptionsPickerView(
-          predictionValue: enabled ? $prediction : .constant(prediction),
-          overwriteValue: enabled ? $overwrite : .constant(overwrite),
-          experimentalIPValue: enabled ? $experimentalIP : .constant(experimentalIP)
+          predictionValue: $prediction,
+          overwriteValue: $overwrite,
+          experimentalIPValue: $experimentalIP
         )
       }
     )
@@ -172,7 +144,6 @@ fileprivate struct FieldMoshCustomOptions: View {
 
 fileprivate struct FieldAgentForwardPrompt: View {
   @Binding var value: MoshAgentForward
-  var enabled: Bool
 
   var body: some View {
     Row(
@@ -185,7 +156,7 @@ fileprivate struct FieldAgentForwardPrompt: View {
       },
       details: {
         AgentForwardPromptPickerView(
-          currentValue: enabled ? $value : .constant(value)
+          currentValue: $value
         )
       }
     )
@@ -194,7 +165,6 @@ fileprivate struct FieldAgentForwardPrompt: View {
 
 fileprivate struct FieldAgentForwardKeys: View {
   @Binding var value: [String]
-  var enabled: Bool
 
   var body: some View {
     Row(
@@ -207,21 +177,19 @@ fileprivate struct FieldAgentForwardKeys: View {
         }
       },
       details: {
-        KeyPickerView(currentKey: enabled ? $value : .constant(value), multipleSelection: true)
+        KeyPickerView(currentKey: $value, multipleSelection: true)
       }
-    ).disabled(!enabled)
+    )
   }
 }
 
 struct FieldTextArea: View {
   private let _label: String
   @Binding private var value: String
-  private let _enabled: Bool
 
-  init(_ label: String, _ value: Binding<String>, enabled: Bool = true) {
+  init(_ label: String, _ value: Binding<String>) {
     _label = label
     _value = value
-    _enabled = enabled
   }
 
   var body: some View {
@@ -233,7 +201,6 @@ struct FieldTextArea: View {
           .font(.system(.body, design: .monospaced))
           .autocapitalization(.none)
           .disableAutocorrection(true)
-          .disabled(!_enabled)
           .padding(12)
           .moshHubChromeBack(title: _label)
       }
@@ -271,7 +238,6 @@ struct HostView: View {
   @State private var _useTmux: Bool = true
   @State private var _tmuxSession: String = ""
   @State private var _loaded = false
-  @State private var _enabled: Bool = true
 
   @State private var _agentForwardPrompt: MoshAgentForward = MoshAgentForwardNo
   @State private var _agentForwardKeys: [String] = []
@@ -366,24 +332,33 @@ struct HostView: View {
         header: Text("Connection"),
         footer: Text(verbatim: _usageHint())
       ) {
-        Field("Alias", _aliasNoSpaces, next: "Description", placeholder: "Required, e.g. prod")
+        Field("Alias", _aliasNoSpaces, next: "Description", placeholder: "Required, e.g. prod",
+              autofocus: _host == nil && _duplicatedHost == nil)
         Field("Description", $_hostDescription, next: "Address", placeholder: "Optional one-liner")
-        Field("Address", $_hostName, next: "Port", placeholder: "Host name or IP. Required", enabled: _enabled, kbType: .URL)
-        Field("Port", $_port, next: "User", placeholder: "22", enabled: _enabled, kbType: .numberPad)
-        Field("User", $_user, next: "Password", placeholder: "Login user. Required", enabled: _enabled)
-      }.disabled(!_enabled)
+        Field("Address", $_hostName, next: "Port", placeholder: "Host name or IP. Required", kbType: .URL)
+        Field("Port", $_port, next: "User", placeholder: "22", kbType: .numberPad)
+        if let message = portError {
+          Label(message, systemImage: "exclamationmark.triangle")
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("host.port-error")
+        }
+        Field("User", $_user, next: "Password", placeholder: "SSH username")
+      }
 
       Section(
         header: Text("Authentication"),
         footer: Text("A key from Keys & Certificates, a password, or both. No password means you are asked each time.")
       ) {
-        FieldSSHKey(value: $_sshKeyName, enabled: _enabled, hasSSHKey: MoshPubKey.all().contains(where: {
+        FieldSSHKey(value: $_sshKeyName, hasSSHKey: MoshPubKey.all().contains(where: {
           if let keyName = _sshKeyName.first {
             return $0.id == keyName
           }
           return false
         }))
-        FieldPassword("Password", $_password, next: "tmuxSession", placeholder: "Ask every time", enabled: _enabled)
+        Field("Password", $_password, next: _useTmux ? "tmuxSession" : "moshServer",
+              placeholder: "Ask every time", password: true)
       }
 
       Section(
@@ -395,7 +370,7 @@ struct HostView: View {
         if _useTmux {
           Field("Session", _tmuxSessionSafe, next: "moshServer", placeholder: MoshHosts.moshroomDefaultTmuxSession, id: "tmuxSession")
         }
-      }.disabled(!_enabled)
+      }
 
       Section(
         header: Text("Projects"),
@@ -447,30 +422,29 @@ struct HostView: View {
         FieldMoshCustomOptions(
           prediction: $_moshPrediction,
           overwrite: $_moshPredictOverwrite,
-          experimentalIP: $_moshExperimentalIP,
-          enabled: _enabled
+          experimentalIP: $_moshExperimentalIP
         )
-      }.disabled(!_enabled)
+      }
 
       Section(
         header: Text("On Connect"),
         footer: Text("Typed into the host's own session right after connecting, over SSH and Mosh. Projects run their own command instead.")
       ) {
         Field("Command", $_commandOnConnect, next: "ProxyCmd", placeholder: "cd dev && opencode", id: "commandOnConnect")
-      }.disabled(!_enabled)
+      }
 
       Section(
         header: Text("Advanced"),
         footer: Text("A bastion to go through, extra ssh_config lines, and agent forwarding for keys that never leave this device.")
       ) {
-        Field("ProxyCmd", $_proxyCmd, next: "ProxyJump", placeholder: "ssh -W %h:%p bastion", enabled: _enabled)
-        Field("ProxyJump", $_proxyJump, next: "Alias", placeholder: "bastion1,bastion2", enabled: _enabled)
-        FieldTextArea("SSH Config", $_sshConfigAttachment, enabled: _enabled)
-        FieldAgentForwardPrompt(value: $_agentForwardPrompt, enabled: _enabled)
+        Field("ProxyCmd", $_proxyCmd, next: "ProxyJump", placeholder: "ssh -W %h:%p bastion")
+        Field("ProxyJump", $_proxyJump, next: nil, placeholder: "bastion1,bastion2")
+        FieldTextArea("SSH Config", $_sshConfigAttachment)
+        FieldAgentForwardPrompt(value: $_agentForwardPrompt)
         if _agentForwardPrompt != MoshAgentForwardNo {
-          FieldAgentForwardKeys(value: $_agentForwardKeys, enabled: _enabled)
+          FieldAgentForwardKeys(value: $_agentForwardKeys)
         }
-      }.disabled(!_enabled)
+      }
     }
     .listStyle(.insetGrouped)
     .listSectionSpacing(18)
@@ -510,7 +484,7 @@ struct HostView: View {
     }, trailing: {
       Button(action: {
         // A validation failure shows the alert and keeps the editor open — never save a bad host.
-        guard _validate() else { return }
+        if let message = validationError() { _errorMessage = message; return }
         // Clearing a password that rides the iCloud Keychain deletes it on every device: ask first,
         // in the same words as every other delete.
         if _passwordToSave == "", let host = _host, host.hasSynchronizablePassword() {
@@ -524,6 +498,7 @@ struct HostView: View {
         }
         _commitSave()
       }) { MoshNavLabel(title: "Save") }
+      .disabled(_cleanAlias.isEmpty || _hostName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || portError != nil)
     })
     .onAppear {
       if !_loaded {
@@ -649,53 +624,36 @@ struct HostView: View {
     // A duplicate starts with no projects: each one is a session on the server, and two hosts
     // pointing at the same sessions would fight over them.
     _projects = _host == nil ? [] : host.moshroomProjects
-    _enabled = true
   }
 
-  @discardableResult
-  private func _validate() -> Bool {
-    let cleanAlias = _cleanAlias
-
-    do {
-      if cleanAlias.isEmpty {
-        throw ValidationError.general(
-          message: "Alias is required."
-        )
-      }
-
-      if let _ = cleanAlias.rangeOfCharacter(from: .whitespacesAndNewlines) {
-        throw ValidationError.general(
-          message: "Spaces are not permitted in the alias."
-        )
-      }
-
-      if let _ = MoshHosts.withHost(cleanAlias), cleanAlias != _host?.host {
-        throw ValidationError.general(
-          message: "Cannot have two hosts with the same alias."
-        )
-      }
-
-      let cleanHostName = _hostName.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let _ = cleanHostName.rangeOfCharacter(from: .whitespacesAndNewlines) {
-        throw ValidationError.general(message: "Spaces are not permitted in the address.")
-      }
-
-      if cleanHostName.isEmpty {
-        throw ValidationError.general(
-          message: "Address is required."
-        )
-      }
-
-      if let clash = _projects.first(where: { $0.session == _hostSessionName }) {
-        throw ValidationError.general(
-          message: "The session \u{201C}\(_hostSessionName)\u{201D} belongs to the project \u{201C}\(clash.name)\u{201D}. Pick another session name for the host."
-        )
-      }
-    } catch {
-      _errorMessage = error.localizedDescription
-      return false
+  private var portError: String? {
+    let port = _port.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !port.isEmpty else { return nil }
+    guard port.utf8.allSatisfy({ (48...57).contains($0) }), let number = UInt16(port), number > 0 else {
+      return "Use a port from 1 to 65535 or leave it blank for port 22."
     }
-    return true
+    return nil
+  }
+
+  private func validationError() -> String? {
+    let alias = _cleanAlias
+    guard !alias.isEmpty else { return "Alias is required." }
+    if alias.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+      return "Spaces are not permitted in the alias."
+    }
+    if alias != _host?.host, MoshHosts.withHost(alias) != nil {
+      return "A host with this alias already exists."
+    }
+    let address = _hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !address.isEmpty else { return "Address is required." }
+    if address.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+      return "Spaces are not permitted in the address."
+    }
+    if let portError { return portError }
+    if let clash = _projects.first(where: { $0.session == _hostSessionName }) {
+      return "The session “\(_hostSessionName)” belongs to the project “\(clash.name)”. Pick another session name for the host."
+    }
+    return nil
   }
 
   // The password travels only when the user changed it: nil leaves the stored one alone (see
@@ -734,16 +692,6 @@ struct HostView: View {
     )
 
     return savedHost != nil
-  }
-}
-
-fileprivate enum ValidationError: Error, LocalizedError {
-  case general(message: String, field: String? = nil)
-
-  var errorDescription: String? {
-    switch self {
-    case .general(message: let message, field: _): return message
-    }
   }
 }
 

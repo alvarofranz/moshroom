@@ -1276,7 +1276,8 @@ final class MoshxploreView: UIView {
   private let hostStep = UIStackView()
   private let hostsStack = UIStackView()
   private let hostsScroll = UIScrollView()
-  private let hostsEmpty = UILabel()
+  var onAddHost: (() -> Void)?
+  private let hostsEmpty = UIView()
 
   private let browserStep = UIStackView()
   private let upButton = moshButton()
@@ -1335,11 +1336,6 @@ final class MoshxploreView: UIView {
     backgroundColor = .clear
 
     // --- Host step ---
-    let hostSubtitle = UILabel()
-    hostSubtitle.text = "Choose a host to browse"
-    hostSubtitle.font = MoshxploreStyle.font(13)
-    hostSubtitle.textColor = Self.gray
-
     hostsStack.axis = .vertical
     hostsStack.spacing = 7
     hostsStack.translatesAutoresizingMaskIntoConstraints = false
@@ -1347,19 +1343,17 @@ final class MoshxploreView: UIView {
     hostsScroll.showsHorizontalScrollIndicator = false
     hostsScroll.addSubview(hostsStack)
 
-    let emptyPara = NSMutableParagraphStyle()
-    emptyPara.alignment = .center; emptyPara.lineSpacing = 7
-    hostsEmpty.attributedText = NSAttributedString(
-      string: "No saved hosts yet.\nAdd one in Settings → Hosts.",
-      attributes: [.paragraphStyle: emptyPara, .font: MoshxploreStyle.font(13), .foregroundColor: Self.gray])
-    hostsEmpty.numberOfLines = 0
+    MoshonboardView(
+      symbol: "folder", heading: "Browse remote files",
+      detail: "Add an SSH host to browse folders, preview files and download a copy.",
+      onAddHost: { [weak self] in self?.onAddHost?() }
+    ).install(in: hostsEmpty, inset: 0)
     hostsEmpty.isHidden = true
 
     hostStep.axis = .vertical
     hostStep.spacing = 12
     hostStep.isLayoutMarginsRelativeArrangement = true
     hostStep.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
-    hostStep.addArrangedSubview(hostSubtitle)
     hostStep.addArrangedSubview(hostsScroll)
     hostStep.addArrangedSubview(hostsEmpty)
     hostsScroll.setContentHuggingPriority(.init(1), for: .vertical)   // the list takes the screen
@@ -1524,7 +1518,17 @@ final class MoshxploreView: UIView {
     hostsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
     hostsEmpty.isHidden = !aliases.isEmpty
     hostsScroll.isHidden = aliases.isEmpty
-    for alias in aliases { hostsStack.addArrangedSubview(_hostRow(alias)) }
+    if !aliases.isEmpty {
+      let title = UILabel()
+      title.text = "Choose a host to browse"
+      title.font = .preferredFont(forTextStyle: .title2)
+      title.adjustsFontForContentSizeCategory = true
+      title.numberOfLines = 0
+      title.accessibilityTraits.insert(.header)
+      hostsStack.addArrangedSubview(title)
+      hostsStack.setCustomSpacing(16, after: title)
+      for alias in aliases { hostsStack.addArrangedSubview(_hostRow(alias)) }
+    }
     hostsScroll.setContentOffset(.zero, animated: false)
   }
 
@@ -2191,6 +2195,7 @@ final class MoshxploreTabController: UIViewController, MoshroomTabPage {
     // cards paint their semantic surfaces on top.
     view.backgroundColor = space?.view.backgroundColor ?? .moshroomBackground
 
+    explorer.onAddHost = { [weak self] in self?.space?.moshroomOpenTourSetup(.addHost) }
     explorer.savedHosts = { [weak self] in self?.space?.moshroomSavedHostAliases ?? [] }
     // Hand a saved file to the system share sheet (Save to Files, Quick Look, open-in apps…).
     explorer.presentShare = { [weak self] url, anchor in

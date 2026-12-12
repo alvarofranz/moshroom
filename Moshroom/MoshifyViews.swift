@@ -256,7 +256,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   // Setup state: the folder step is the shared server-folder browser (MoshFolderBrowserView).
   private var setupBrowser: MoshFolderBrowserView?
-  private var hostsObserver: NSObjectProtocol?
+  private var hostsObservers: [NSObjectProtocol] = []
 
   // Player chrome.
   private let table = UITableView(frame: .zero, style: .plain)
@@ -290,7 +290,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   deinit {
     observers.forEach { NotificationCenter.default.removeObserver($0) }
-    if let hostsObserver { NotificationCenter.default.removeObserver(hostsObserver) }
+    hostsObservers.forEach(NotificationCenter.default.removeObserver)
     progressTimer?.invalidate()
   }
 
@@ -535,10 +535,11 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
       setupContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
       setupContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
     ])
-    hostsObserver = NotificationCenter.default.addObserver(
-      forName: HostsCloudMirror.didSaveNotification, object: nil, queue: .main) { [weak self] _ in
-      guard let self, self.step == .host else { return }
-      self._buildHostStep()
+    hostsObservers = [HostsCloudMirror.didSaveNotification, HostsCloudMirror.didChangeNotification].map { name in
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        guard let self, self.step == .host else { return }
+        self._buildHostStep()
+      }
     }
   }
 
@@ -603,6 +604,18 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
   private func _buildHostStep() {
     _clearSetupContainer()
+    let cards = space?.moshroomSavedHostCards ?? []
+    let recents = Moshify.recents
+    let hasPlayer = MoshifyEngine.shared.ownerKey == moshroomTabKey
+    if cards.isEmpty && recents.isEmpty && !hasPlayer {
+      MoshonboardView(
+        symbol: "music.note", heading: "Play your music",
+        detail: "Add an SSH host, then choose the folder with your audio files.",
+        onAddHost: { [weak self] in self?.space?.moshroomOpenTourSetup(.addHost) }
+      ).install(in: setupContainer, inset: 16)
+      return
+    }
+
     let title = _setupTitle("Choose a music library")
     let subtitle = UILabel()
     subtitle.translatesAutoresizingMaskIntoConstraints = false
@@ -610,6 +623,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     subtitle.font = .preferredFont(forTextStyle: .callout)
     subtitle.textColor = .secondaryLabel
     subtitle.numberOfLines = 0
+    subtitle.adjustsFontForContentSizeCategory = true
 
     let scroll = UIScrollView()
     scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -619,7 +633,7 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
     stack.translatesAutoresizingMaskIntoConstraints = false
     scroll.addSubview(stack)
 
-    if MoshifyEngine.shared.ownerKey == moshroomTabKey {
+    if hasPlayer {
       let back = moshHostCardButton(alias: "Back to player", description: moshroomTabTitle ?? "", icon: "chevron.left")
       back.addAction(UIAction { [weak self] _ in
         guard let self, MoshifyEngine.shared.ownerKey == self.moshroomTabKey else { return }
@@ -630,7 +644,6 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
 
     // Recents first: a library you have played before is one tap away, host AND folder, no
     // browsing. This is what makes "every music tab asks" cheap instead of tedious.
-    let recents = Moshify.recents
     if !recents.isEmpty {
       stack.addArrangedSubview(_setupGroupLabel("Recent"))
       for recent in recents {
@@ -642,11 +655,11 @@ final class MoshifyTabController: UIViewController, MoshroomTabPage,
       }
     }
 
-    let cards = space?.moshroomSavedHostCards ?? []
     if cards.isEmpty {
-      subtitle.text = recents.isEmpty
-        ? "No saved hosts yet. Add one in Settings → Hosts first."
-        : "Pick a recent library, or add a host in Settings → Hosts to browse a new one."
+      subtitle.text = "Add a host to browse a new library."
+      let add = moshHostCardButton(alias: "Add a host", description: "", icon: "plus")
+      add.addAction(UIAction { [weak self] _ in self?.space?.moshroomOpenTourSetup(.addHost) }, for: .touchUpInside)
+      stack.addArrangedSubview(add)
     }
     if !cards.isEmpty && !recents.isEmpty {
       stack.addArrangedSubview(_setupGroupLabel("Browse a host"))

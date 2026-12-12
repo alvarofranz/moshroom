@@ -49,7 +49,8 @@ struct NewSecurityKeyView: View {
           id: "keyName",
           nextId: "keyComment",
           autocorrectionType: .no,
-          autocapitalizationType: .none
+          autocapitalizationType: .none,
+          autofocus: true
         )
       }
 
@@ -78,12 +79,10 @@ struct NewSecurityKeyView: View {
         .disabled(!_state.isValid)
     }
     .alert(errorMessage: $_state.errorMessage)
-    .onAppear(perform: {
-      FixedTextField.becomeFirstReponder(id: "keyName")
-    })
   }
 
   private func _createKey() {
+    guard _state.isValid else { return }
     guard let window = _nav.navController.presentedViewController?.view.window else {
       print("No window");
       return

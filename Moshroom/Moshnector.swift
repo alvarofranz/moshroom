@@ -828,24 +828,24 @@ extension MoshnectorView: UIContextMenuInteractionDelegate {
 // icon, title, callout) so it feels of-a-piece with the rest of the app.
 final class MoshonboardView: UIView {
 
-  var onAddHost: (() -> Void)?
-  var onAddKey: (() -> Void)?
-
-  init() {
+  init(symbol: String, heading: String, detail: String,
+       onAddHost: @escaping () -> Void, onAddKey: (() -> Void)? = nil) {
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
     backgroundColor = .systemGroupedBackground
     layer.cornerRadius = Moshstyle.overlayRadius
     Moshstyle.applyOverlayShadow(layer)
 
-    let icon = UIImageView(image: UIImage(systemName: "server.rack",
+    let icon = UIImageView(image: UIImage(systemName: symbol,
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .regular))?
       .withTintColor(.moshroomTint, renderingMode: .alwaysOriginal))
     icon.contentMode = .center
+    icon.isAccessibilityElement = false
     icon.setContentHuggingPriority(.required, for: .vertical)
 
     let title = UILabel()
-    title.text = "Connect a server"
+    title.text = heading
+    title.accessibilityTraits.insert(.header)
     title.font = .preferredFont(forTextStyle: .title2)
     title.adjustsFontForContentSizeCategory = true
     title.textColor = .label
@@ -853,7 +853,7 @@ final class MoshonboardView: UIView {
     title.numberOfLines = 0
 
     let message = UILabel()
-    message.text = "Save an SSH host with its address, username and password or key."
+    message.text = detail
     message.font = .preferredFont(forTextStyle: .callout)
     message.adjustsFontForContentSizeCategory = true
     message.textColor = .secondaryLabel
@@ -861,11 +861,15 @@ final class MoshonboardView: UIView {
     message.numberOfLines = 0
 
     let addHost = _primaryButton("Add your first host")
-    addHost.addAction(UIAction { [weak self] _ in self?.onAddHost?() }, for: .touchUpInside)
-    let addKey = _secondaryButton("Set up an SSH key")
-    addKey.addAction(UIAction { [weak self] _ in self?.onAddKey?() }, for: .touchUpInside)
-
-    let stack = UIStackView(arrangedSubviews: [icon, title, message, addHost, addKey])
+    addHost.accessibilityIdentifier = "setup.add-host"
+    addHost.addAction(UIAction { _ in onAddHost() }, for: .touchUpInside)
+    let stack = UIStackView(arrangedSubviews: [icon, title, message, addHost])
+    if let onAddKey {
+      let addKey = _secondaryButton("Set up an SSH key")
+      addKey.accessibilityIdentifier = "setup.keys"
+      addKey.addAction(UIAction { _ in onAddKey() }, for: .touchUpInside)
+      stack.addArrangedSubview(addKey)
+    }
     stack.axis = .vertical
     stack.alignment = .fill
     stack.spacing = 12
@@ -896,13 +900,27 @@ final class MoshonboardView: UIView {
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  // Keep the action on screen on a tablet and scroll the whole card when space is short.
+  func install(in parent: UIView, inset: CGFloat) {
+    parent.addSubview(self)
+    let fit = widthAnchor.constraint(equalTo: parent.widthAnchor, constant: -2 * inset)
+    fit.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      topAnchor.constraint(equalTo: parent.topAnchor, constant: 4),
+      centerXAnchor.constraint(equalTo: parent.centerXAnchor),
+      widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+      bottomAnchor.constraint(lessThanOrEqualTo: parent.bottomAnchor, constant: -4),
+      fit
+    ])
+  }
+
   // Filled mushroom-red primary — the one prominent action.
   private func _primaryButton(_ title: String) -> UIButton {
     var cfg = UIButton.Configuration.filled()
     cfg.baseBackgroundColor = .moshroomTint
     cfg.baseForegroundColor = .white
     cfg.background.cornerRadius = Moshstyle.cardRadius
-    var attr = AttributeContainer(); attr.font = .systemFont(ofSize: 16, weight: .semibold)
+    var attr = AttributeContainer(); attr.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold), maximumPointSize: 28)
     cfg.attributedTitle = AttributedString(title, attributes: attr)
     cfg.contentInsets = NSDirectionalEdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)
     let b = UIButton(configuration: cfg)
@@ -910,6 +928,9 @@ final class MoshonboardView: UIView {
     b.preferredBehavioralStyle = .pad   // never the native Mac push-button
     #endif
     b.translatesAutoresizingMaskIntoConstraints = false
+    b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    b.titleLabel?.numberOfLines = 0
+    b.titleLabel?.textAlignment = .center
     return b
   }
 
@@ -917,14 +938,17 @@ final class MoshonboardView: UIView {
   private func _secondaryButton(_ title: String) -> UIButton {
     var cfg = UIButton.Configuration.plain()
     cfg.baseForegroundColor = .moshroomTint
-    var attr = AttributeContainer(); attr.font = .systemFont(ofSize: 15, weight: .semibold)
+    var attr = AttributeContainer(); attr.font = UIFontMetrics(forTextStyle: .callout).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 28)
     cfg.attributedTitle = AttributedString(title, attributes: attr)
-    cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+    cfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
     let b = UIButton(configuration: cfg)
     #if targetEnvironment(macCatalyst)
     b.preferredBehavioralStyle = .pad
     #endif
     b.translatesAutoresizingMaskIntoConstraints = false
+    b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    b.titleLabel?.numberOfLines = 0
+    b.titleLabel?.textAlignment = .center
     return b
   }
 }
@@ -1002,11 +1026,13 @@ enum Moshnector {
     // The first-run onboarding — same spot as Quick Connect, shown only when there are no hosts AND
     // no keys yet (see showMoshnectorIfIdle). One or the other is ever visible, never both. A touch
     // narrower than the host card since it's text-centric.
-    let onboard = MoshonboardView()
+    let onboard = MoshonboardView(
+      symbol: "server.rack", heading: "Connect a server",
+      detail: "Save an SSH host with its address, username and password or key.",
+      onAddHost: { [weak sc] in sc?.moshroomOpenTourSetup(.addHost) },
+      onAddKey: { [weak sc] in sc?.moshroomOpenTourSetup(.keys) }
+    )
     onboard.isHidden = true
-    // Straight to the host editor or the key list, the same destinations as the welcome tour.
-    onboard.onAddHost = { [weak sc] in sc?.moshroomOpenTourSetup(.addHost) }
-    onboard.onAddKey = { [weak sc] in sc?.moshroomOpenTourSetup(.keys) }
     sc.view.addSubview(onboard)
     NSLayoutConstraint.activate([
       onboard.topAnchor.constraint(equalTo: sc.view.safeAreaLayoutGuide.topAnchor, constant: 76),
@@ -1071,6 +1097,12 @@ extension SpaceController {
   // gestures), and the quick keys step aside except compose. Re-read whenever the overlay changes.
   private func _moshroomSyncFreshOverlayPage() {
     let visible = moshroomFreshOverlayIsVisible
+    // A new shell has no editable prompt on screen. Hardware presses still arrive at
+    // SpaceController, but an unsolicited keyboard here would cover the compose button.
+    if visible {
+      moshroomDirectInput.wantsSoftKeyboard = false
+      if moshroomDirectInput.isFirstResponder { moshroomHideDirectKeyboard() }
+    }
     if let backdrop = view.subviews.compactMap({ $0 as? MoshnectorBackdrop }).first {
       backdrop.backgroundColor = view.backgroundColor ?? .moshroomBackground
       backdrop.isHidden = !visible

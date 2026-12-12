@@ -47,10 +47,6 @@ static BOOL __identitiesUnreadable = NO;
 // (e.g. com.alvarofranz.moshroom.pkcard), never a hardcoded foreign namespace.
 static NSString *const kPrivateKeyServiceSuffix = @"pkcard";
 
-static NSString *__keychainService() {
-  return [NSString stringWithFormat:@"%@.%@", [XCConfig infoPlistKeyChainID1], kPrivateKeyServiceSuffix];
-}
-
 #pragma mark - Shared keychain plumbing (declared in MoshPubKey.h)
 
 // The single global "Sync with iCloud" toggle governs whether secrets ride the iCloud Keychain. Its
@@ -244,7 +240,7 @@ NSSet<NSString *> *MoshroomKeychainAccounts(UICKeyChainStore *keychain) {
   return accounts;
 }
 
-static UICKeyChainStore *__get_keychain() {
+static UICKeyChainStore *__get_keychain(void) {
   return MoshroomKeychainStore(kPrivateKeyServiceSuffix);
 }
 

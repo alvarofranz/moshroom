@@ -131,172 +131,65 @@ struct NewKeyMenuContentView: View {
 
   var body: some View {
     Form {
-      plainTextKeySection
-      secureEnclaveKeySection
-      passkeySection
-    }
-    .onAppear {
-      UITableView.appearance().sectionFooterHeight = 0
+      Section {
+        keyDescription("SSH Key", symbol: "key.horizontal.fill",
+          detail: "Generate an Ed25519, ECDSA or RSA key, or import an existing one. Keys are stored in the keychain.")
+        action("Generate SSH Key", id: "keys.generate") { _state.modal = .newKey }
+        action("Import from File", id: "keys.import-file") { _state.filePickerIsPresented = true }
+        action("Import from Clipboard", id: "keys.import-clipboard") { _state.importFromClipboard() }
+      }
+      Section {
+        keyDescription("Secure Enclave", symbol: "cpu.fill",
+          detail: "The private key stays on this device. You can’t export or sync it.")
+        action("Generate Secure Enclave Key", id: "keys.enclave") { _state.modal = .newSEKey }
+      }
+      Section {
+        keyDescription("Passkey", symbol: "person.badge.key.fill",
+          detail: "Use a passkey provider or a hardware key for SSH. The server must support WebAuthn keys.")
+        action("Generate on This Device", id: "keys.passkey") { _state.modal = .newPasskey }
+        action("Generate on a Hardware Key", id: "keys.hardware") { _state.modal = .newSecurityKey }
+      }
     }
     .moshReadableWidth()
-    .moshSheetChrome(title: "New Key", onClose: dismissView) { EmptyView() }
+    .moshSheetChrome(title: "New Key", onClose: { isMenuPresented = false }) { EmptyView() }
   }
-}
 
-
-//MARK: - New Key View properties
-private extension NewKeyMenuContentView {
-  var plainTextKeySection: some View {
-    Section {
-      HStack {
-        VStack {
-          baseCellIcon(systemName: "key.horizontal.fill")
-          Spacer()
-        }
-        .padding([.top], 10)
-        .padding([.trailing], 8)
-
-        VStack(alignment: .leading) {
-          baseCellTitle("Plain-text Key")
-          baseCellSubtitle("Create ED25519, ECDSA or RSA keys, kept in the keychain. With iCloud sync on they ride your iCloud Keychain, end-to-end encrypted, and follow your devices.")
-
-          actionsDivider()
-          actionButtonTitle(title: "Generate New", tintColor: .moshroomTint)
-            .onTapGesture {
-              then { self._state.modal = .newKey }
-            }
-          actionsDivider()
-          actionButtonTitle(title: "Import from File", tintColor: .label)
-            .onTapGesture {
-              then { self._state.filePickerIsPresented = true }
-            }
-          actionsDivider()
-          actionButtonTitle(title: "Import from Clipboard", tintColor: .label)
-            .onTapGesture {
-              then { self._state.importFromClipboard() }
-            }
-        }
-
-        .padding([.top], 4)
-      }
+  private func keyDescription(_ title: String, symbol: String, detail: String) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Label(title, systemImage: symbol)
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
+      Text(detail)
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
-  }
-  var secureEnclaveKeySection: some View {
-    Section {
-      HStack {
-        VStack {
-          baseCellIcon(systemName: "cpu.fill")
-          Spacer()
-        }
-        .padding([.top], 10)
-        .padding([.trailing], 8)
-
-        VStack(alignment: .leading) {
-          baseCellTitle("Secure Enclave Key")
-          baseCellSubtitle("Isolated in this device's hardware: the private key can never be exported, synced, or leave the device.")
-
-          actionsDivider()
-          actionButtonTitle(title: "Generate New", tintColor: .moshroomTint)
-            .onTapGesture {
-              then { self._state.modal = .newSEKey }
-            }
-        }
-        .padding([.top], 4)
-      }
-    }
-  }
-  var passkeySection: some View {
-    Section {
-      HStack {
-        VStack {
-          baseCellIcon(systemName: "person.badge.key.fill")
-          Spacer()
-        }
-        .padding([.top], 10)
-        .padding([.trailing], 8)
-
-        VStack(alignment: .leading) {
-          baseCellTitle("Passkey")
-          baseCellSubtitle("WebAuthn keys for SSH, kept by your passkey provider or on a hardware key. Limitations apply.")
-
-          actionsDivider()
-          actionButtonTitle(title: "Generate on device", tintColor: .moshroomTint)
-            .onTapGesture {
-              then { self._state.modal = .newPasskey }
-            }
-          actionsDivider()
-          actionButtonTitle(title: "Generate on Hardware key", tintColor: .label)
-            .onTapGesture {
-              then { self._state.modal = .newSecurityKey }
-            }
-        }
-        .padding([.top], 4)
-      }
-    }
+    .padding(.vertical, 6)
   }
 
-
-  //MARK: Fast methods
-  func dismissView() {
-    self.isMenuPresented = false
-  }
-
-  // Close this menu, THEN open what was chosen (from the cover's onDismiss): presenting the next
-  // screen while this one is still going away is refused.
-  func then(_ action: @escaping () -> Void) {
-    _state.afterMenu = action
-    dismissView()
-  }
-
-
-  //MARK: Fast New Key properties
-  func baseCellTitle(_ content: String) -> some View {
-    Text(content)
-      .font(.headline)
-  }
-
-  func baseCellSubtitle(_ content: String) -> some View {
-    Text(content)
-      .font(.subheadline)
-      .foregroundStyle(Color.secondary)
-  }
-
-  func baseCellIcon(systemName: String) -> some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 10)
-        .stroke(.secondary.opacity(0.3), lineWidth: 0.8)
-        .frame(width: 42, height: 42)
-
-      Image(systemName: systemName)
-        .foregroundStyle(Color(.moshroomTint))
-    }
-    .frame(maxWidth: 42, maxHeight: 42)
-  }
-
-  func actionButtonTitle(title: String, tintColor: UIColor) -> some View {
-    HStack {
+  private func action(_ title: String, id: String, perform: @escaping () -> Void) -> some View {
+    Button {
+      // The next sheet must wait for this sheet's onDismiss.
+      _state.afterMenu = perform
+      isMenuPresented = false
+    } label: {
       Text(title)
-        .foregroundStyle(Color(tintColor))
-        .font(.body)
-      Spacer()
+        .foregroundStyle(Color.moshTint)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
-      // .background(Color.gray.opacity(0.2))
-      .frame(maxWidth: .infinity)
-  }
-
-  func actionsDivider() -> some View {
-    Divider()
-      .padding(.bottom, 1)
-      .padding(.trailing, -20)
+    .buttonStyle(.plain)
+    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    .accessibilityIdentifier(id)
   }
 }
 
 
-//MARK: - Main Keys List View
 struct KeyListView: View {
   @StateObject private var _state = KeysObservable()
 
-  @Environment(\.presentationMode) var presentationMode
+  var startSetup = false
+  @State private var didOfferSetup = false
   @State private var isMenuPresented = false
   @State private var showAlert = false
   @State private var _pendingDelete: MoshDeletePrompt? = nil
@@ -307,9 +200,9 @@ struct KeyListView: View {
         MoshEmptyState(
           icon: "key",
           title: "Your identity keys",
-          message: "Create or import SSH keys. Keychain-backed keys are end-to-end encrypted and follow your devices."
+          message: "Create or import SSH keys. Turn on iCloud sync to use keychain-backed keys on your other devices."
         ) {
-          Button(action: toggleNewKeyView) { Label("Add Key", systemImage: "plus") }
+          Button { isMenuPresented = true } label: { Label("Add Key", systemImage: "plus") }
         }
       } else {
         MoshSettingsList(
@@ -379,11 +272,11 @@ struct KeyListView: View {
       )
     }
     .onAppear {
-      if _state.list.isEmpty {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-          toggleNewKeyView()
-        }
-      }
+      // Only a setup shortcut should skip the empty list. Returning from a dismissed
+      // editor must never reopen the menu or toggle a sheet the user just tapped.
+      guard startSetup, !didOfferSetup else { return }
+      didOfferSetup = true
+      if _state.list.isEmpty { isMenuPresented = true }
     }
     // A key list pulled from iCloud (Drive metadata + Keychain material) lands live while open.
     .onReceive(NotificationCenter.default.publisher(for: HostsCloudMirror.keysDidChangeNotification)) { _ in
@@ -395,7 +288,7 @@ struct KeyListView: View {
       if !_state.list.isEmpty {
         HStack(spacing: 8) {
           KeySortView(sortType: $_state.sortType)
-          Button(action: { toggleNewKeyView() }) {
+          Button { isMenuPresented = true } label: {
             MoshNavGlyph(systemName: "plus")
           }
           .accessibilityLabel("New key")
@@ -473,10 +366,6 @@ struct KeyListView: View {
     }
   }
 
-  //MARK: Fast methods
-  func toggleNewKeyView() {
-    isMenuPresented.toggle()
-  }
 }
 
 

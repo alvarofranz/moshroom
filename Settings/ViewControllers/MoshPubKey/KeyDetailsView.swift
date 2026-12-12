@@ -365,7 +365,6 @@ struct KeyDetailsView: View {
           "Enter a name for the key",
           text: $_keyName,
           id: "keyName",
-          nextId: "keyComment",
           autocorrectionType: .no,
           autocapitalizationType: .none
         )

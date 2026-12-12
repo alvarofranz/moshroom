@@ -47,7 +47,8 @@ struct NewPasskeyView: View {
           id: "keyName",
           nextId: "keyComment",
           autocorrectionType: .no,
-          autocapitalizationType: .none
+          autocapitalizationType: .none,
+          autofocus: true
         )
       }
 
@@ -76,20 +77,12 @@ struct NewPasskeyView: View {
         .disabled(!_state.isValid)
     }
     .alert(errorMessage: $_state.errorMessage)
-    .onAppear(perform: {
-      FixedTextField.becomeFirstReponder(id: "keyName")
-    })
-    //      .navigationDestination(for: EarlyFeatureAccessSteps.self, destination: { step in
-    //        switch step {
-    //        case .letter: EarlyFeaturesAccessLetterView(rowsProvider: _provider)
-    //        case .plans: OfferForFreeAndClassicsView()
-    //        }
-    //      })
   }
 
 
 
   private func _createKey() {
+    guard _state.isValid else { return }
     guard let window = _nav.navController.presentedViewController?.view.window else {
       print("No window");
       return

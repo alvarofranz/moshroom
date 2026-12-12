@@ -24,190 +24,164 @@
 
 import SwiftUI
 
+/// Native form entry. Focus stays within the list that owns the field, including
+/// when two windows or a sheet and its parent use the same field identifiers.
 struct FixedTextField: UIViewRepresentable {
-  class ViewWrapper: UIView, UITextFieldDelegate {
-    let textField = UITextField()
-    fileprivate let _id: String
-    fileprivate let _nextId: String?
-    fileprivate let _returnKeyType: UIReturnKeyType?
-    fileprivate let _onReturn: (() -> ())?
-    fileprivate let _enabled: Bool
-    @Binding var text: String
-    
-    init(
-      _ placeholder: String,
-      text: Binding<String>,
-      id: String = UUID().uuidString,
-      nextId: String?,
-      returnKeyType: UIReturnKeyType? = nil,
-      onReturn: (() -> ())? = nil,
-      secureTextEntry: Bool = false,
-      keyboardType: UIKeyboardType,
-      autocorrectionType: UITextAutocorrectionType = .default,
-      autocapitalizationType: UITextAutocapitalizationType = .sentences,
-      enabled: Bool = true
-    ) {
-      _id = id
-      _text = text
-      _nextId = nextId
-      _returnKeyType = returnKeyType
-      _onReturn = onReturn
-      _enabled = enabled
-      super.init(frame: .zero)
-      textField.keyboardType = keyboardType
-      textField.placeholder = placeholder
-      textField.delegate = self
-      textField.isSecureTextEntry = secureTextEntry
-      textField.isEnabled = enabled
-      
-      textField.addTarget(
-        self,
-        action: #selector(ViewWrapper._changed(sender:)),
-        for: UIControl.Event.editingChanged
-      )
-      
-      textField.autocorrectionType = autocorrectionType
-      textField.autocapitalizationType = autocapitalizationType
-      if autocorrectionType == .no {
-        textField.smartDashesType = .no
-        textField.smartQuotesType = .no
-        textField.smartInsertDeleteType = .no
-      }
-      
-      self.addSubview(textField)
-      if let returnKeyType = returnKeyType {
-        textField.returnKeyType = returnKeyType
-      } else if _nextId != nil {
-        textField.returnKeyType = .next
-      }
-    }
-    
-    override func becomeFirstResponder() -> Bool {
-      return textField.becomeFirstResponder()
-    }
-    
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-      if let onReturn = _onReturn {
-        textField.resignFirstResponder()
-        onReturn()
-        return false
-      }
-      if let nextId = _nextId,
-         let nextField = ViewWrapper.__map[nextId] {
-        nextField.becomeFirstResponder()
-      } else {
-        textField.resignFirstResponder()
-      }
-      return false
-    }
-    
-    override func didMoveToSuperview() {
-      super.didMoveToSuperview()
-      if superview == nil {
-        ViewWrapper.__map.removeValue(forKey: _id)
-      } else {
-        ViewWrapper.__map[_id] = self
-      }
-    }
-    
-    @objc func _changed(sender: UITextField) {
-      text = sender.text ?? ""
-    }
-    
-    required init?(coder: NSCoder) {
-      fatalError("init(coder:) has not been implemented")
-    }
-    
-    override func layoutSubviews() {
-      super.layoutSubviews()
-      textField.frame = bounds
-    }
-    
-    static var __map:[String: UIView] = [:]
-  }
-  
-  private let _placeholder: String
+  private let placeholder: String
   @Binding private var text: String
-  private let _id: String
-  private let _nextId: String?
-  private let _returnKeyType: UIReturnKeyType?
-  private let _onReturn: (() -> ())?
-  private let _keyboardType: UIKeyboardType
-  private let _autocorrectionType: UITextAutocorrectionType
-  private let _autocapitalizationType: UITextAutocapitalizationType
-  private let _secureTextEntry: Bool
-  private let _enabled: Bool
-  
+  private let id: String
+  private let label: String?
+  private let nextId: String?
+  private let returnKeyType: UIReturnKeyType
+  private let onReturn: (() -> Void)?
+  private let secureTextEntry: Bool
+  private let keyboardType: UIKeyboardType
+  private let autocorrectionType: UITextAutocorrectionType
+  private let autocapitalizationType: UITextAutocapitalizationType
+  private let autofocus: Bool
+  @State private var requestedFocus = false
+
   init(
     _ placeholder: String,
     text: Binding<String>,
     id: String,
+    label: String? = nil,
     nextId: String? = nil,
     returnKeyType: UIReturnKeyType? = nil,
-    onReturn: (() -> ())? = nil,
+    onReturn: (() -> Void)? = nil,
     secureTextEntry: Bool = false,
     keyboardType: UIKeyboardType = .default,
     autocorrectionType: UITextAutocorrectionType = .default,
     autocapitalizationType: UITextAutocapitalizationType = .sentences,
-    enabled: Bool = true
-    
+    autofocus: Bool = false
   ) {
-    _placeholder = placeholder
+    self.placeholder = placeholder
     _text = text
-    _id = id
-    _nextId = nextId
-    _returnKeyType = returnKeyType
-    _onReturn = onReturn
-    _secureTextEntry = secureTextEntry
-    _keyboardType = keyboardType
-    _autocorrectionType = autocorrectionType
-    _autocapitalizationType = autocapitalizationType
-    _enabled = enabled
+    self.id = id
+    self.label = label
+    self.nextId = nextId
+    self.returnKeyType = returnKeyType ?? (nextId == nil ? .done : .next)
+    self.onReturn = onReturn
+    self.secureTextEntry = secureTextEntry
+    self.keyboardType = keyboardType
+    self.autocorrectionType = autocorrectionType
+    self.autocapitalizationType = autocapitalizationType
+    self.autofocus = autofocus
   }
-  
-  func makeUIView(
-    context: UIViewRepresentableContext<FixedTextField>
-  ) -> ViewWrapper {
-    ViewWrapper(
-      _placeholder,
-      text: _text,
-      id: _id,
-      nextId: _nextId,
-      returnKeyType: _returnKeyType,
-      onReturn: _onReturn,
-      secureTextEntry: _secureTextEntry,
-      keyboardType: _keyboardType,
-      autocorrectionType: _autocorrectionType,
-      autocapitalizationType: _autocapitalizationType
-    )
+
+  func makeUIView(context: Context) -> ViewWrapper {
+    ViewWrapper(field: self)
   }
-  
-  static func dismantleUIView(_ uiView: ViewWrapper, coordinator: ()) {
-    uiView.textField.removeTarget(
-      nil, action: nil, for: UIControl.Event.editingChanged
-    )
-    uiView.textField.delegate = nil
+
+  func updateUIView(_ view: ViewWrapper, context: Context) {
+    view.field = self
+    let input = view.input
+    input.isEnabled = context.environment.isEnabled
+    input.accessibilityIdentifier = "field." + id
+    input.accessibilityLabel = label ?? placeholder
+    input.placeholder = placeholder
+    input.autocapitalizationType = autocapitalizationType
+    input.autocorrectionType = autocorrectionType
+    input.returnKeyType = returnKeyType
+    if input.isSecureTextEntry != secureTextEntry { input.isSecureTextEntry = secureTextEntry }
+    if input.markedTextRange == nil, input.text != text { input.text = text }
   }
-  
-  func updateUIView(
-    _ uiView: ViewWrapper,
-    context: UIViewRepresentableContext<FixedTextField>
-  ) {
-    uiView.textField.placeholder = _placeholder
-    uiView.textField.autocapitalizationType = _autocapitalizationType
-    uiView.textField.autocorrectionType = _autocorrectionType
-    uiView.textField.isSecureTextEntry = _secureTextEntry
-    uiView.textField.isEnabled = _enabled
-    
-    
-    if !uiView.textField.isFirstResponder {
-      uiView.textField.text = text
+
+  final class ViewWrapper: UIView, UITextFieldDelegate {
+    fileprivate var field: FixedTextField
+    fileprivate let input = UITextField()
+
+    init(field: FixedTextField) {
+      self.field = field
+      super.init(frame: .zero)
+      input.delegate = self
+      input.keyboardType = field.keyboardType
+      input.font = .preferredFont(forTextStyle: .body)
+      input.adjustsFontForContentSizeCategory = true
+      input.addTarget(self, action: #selector(changed), for: .editingChanged)
+      if field.autocorrectionType == .no {
+        input.smartDashesType = .no
+        input.smartQuotesType = .no
+        input.smartInsertDeleteType = .no
+        input.spellCheckingType = .no
+        if #available(iOS 17.0, *) { input.inlinePredictionType = .no }
+      }
+      #if !targetEnvironment(macCatalyst)
+      if field.keyboardType == .numberPad, field.nextId != nil {
+        let toolbar = UIToolbar()
+        let next = UIBarButtonItem(title: "Next", style: .done, target: self, action: #selector(advance))
+        next.accessibilityIdentifier = "field.next"
+        toolbar.items = [UIBarButtonItem(systemItem: .flexibleSpace), next]
+        toolbar.sizeToFit()
+        input.inputAccessoryView = toolbar
+      }
+      #endif
+      addSubview(input)
     }
-  }
-  
-  static func becomeFirstReponder(id: String) {
-    DispatchQueue.main.async() {
-      ViewWrapper.__map[id]?.becomeFirstResponder()
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      input.frame = bounds
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard window != nil, field.autofocus, !field.requestedFocus else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.window != nil, !self.field.requestedFocus else { return }
+        self.field.requestedFocus = true
+        guard self.input.isEnabled, self.window?.isKeyWindow == true else { return }
+        if let current = UIResponder.moshroomCurrentFirst as? UIView, current.window === self.window,
+           current is UITextInput, !(current is MoshroomDirectInput) { return }
+        self.input.becomeFirstResponder()
+      }
+    }
+
+    @objc private func changed() {
+      // Do not feed a partially composed character back into the keyboard.
+      guard input.markedTextRange == nil else { return }
+      let entered = input.text ?? ""
+      field.text = entered
+      let normalized = field.text
+      guard entered != normalized else { return }
+      let offset = input.selectedTextRange.map { input.offset(from: input.beginningOfDocument, to: $0.start) }
+      input.text = normalized
+      if let offset, let caret = input.position(from: input.beginningOfDocument, offset: min(offset, normalized.utf16.count)) {
+        input.selectedTextRange = input.textRange(from: caret, to: caret)
+      }
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+      advance()
+      return false
+    }
+
+    @objc private func advance() {
+      guard input.isFirstResponder, input.markedTextRange == nil else { return }
+      if let id = field.nextId, let list = enclosingList,
+         let next = findField(id, in: list), next.input.becomeFirstResponder() { return }
+      input.resignFirstResponder()
+      field.onReturn?()
+    }
+
+    private var enclosingList: UIView? {
+      var parent = superview
+      while let view = parent {
+        if view is UICollectionView || view is UITableView { return view }
+        parent = view.superview
+      }
+      return nil
+    }
+
+    private func findField(_ id: String, in view: UIView) -> ViewWrapper? {
+      if let candidate = view as? ViewWrapper, candidate.field.id == id,
+         candidate.input.isEnabled, candidate.window === window { return candidate }
+      for child in view.subviews where !child.isHidden {
+        if let result = findField(id, in: child) { return result }
+      }
+      return nil
     }
   }
 }

@@ -17,19 +17,23 @@ final class MoshroomDeviceUITests: XCTestCase {
   override func setUpWithError() throws {
     continueAfterFailure = false
     originalOrientation = XCUIDevice.shared.orientation
-    if app.state == .runningForeground {
-      XCUIDevice.shared.press(.home)
-      XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5),
-                    "Let the app save its sessions before the test relaunches it")
-    }
+    if app.state == .runningForeground { backgroundApplication() }
   }
 
   override func tearDownWithError() throws {
     if originalMode != nil || localTab != nil { restoreLocalTestState() }
     if app.buttons["tour.skip"].isHittable { app.buttons["tour.skip"].tap() }
     if originalOrientation != .unknown { XCUIDevice.shared.orientation = originalOrientation }
-    // Background normally so existing sessions can save their state.
+    if app.state == .runningForeground { backgroundApplication() }
+  }
+
+  private func backgroundApplication() {
     XCUIDevice.shared.press(.home)
+    let background = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+      app.state == .runningBackground || app.state == .runningBackgroundSuspended
+    }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [background], timeout: 8), .completed,
+                   "Let the app save its sessions before the test relaunches it")
   }
 
   func testSoftwareKeyboardOnLocalTab() throws {
@@ -68,7 +72,18 @@ final class MoshroomDeviceUITests: XCTestCase {
 
     for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
       XCUIDevice.shared.orientation = orientation
-      app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+      // iPad reports the new orientation before the terminal has finished rotating.
+      // Avoid synthesizing a tap while its coordinate space is still moving.
+      let terminal = app.webViews.firstMatch
+      let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { [app] _, _ in
+        let window = app.windows.firstMatch.frame
+        let viewport = terminal.frame
+        return (window.width > window.height) == orientation.isLandscape
+          && window.contains(viewport) && viewport.width >= window.width * 0.75
+          && viewport.height > 0
+      }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 8), .completed)
+      terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
       let keyboard = app.keyboards.firstMatch
       XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "The terminal tap must open the software keyboard")
       let input = app.textViews["terminal.input"]
@@ -87,6 +102,11 @@ final class MoshroomDeviceUITests: XCTestCase {
       XCTAssertEqual(accessoryResult, .completed, "Both accessory actions must be visible")
       XCTAssertTrue(hide.isHittable)
       XCTAssertTrue(compose.isHittable)
+      if app.windows.firstMatch.frame.width >= 375 {
+        let right = app.buttons["Right"].firstMatch
+        XCTAssertTrue(right.isHittable)
+        XCTAssertLessThanOrEqual(right.frame.maxX, compose.frame.minX + 1, "The right arrow must be fully visible")
+      }
       XCTAssertLessThanOrEqual(input.frame.maxY, hide.frame.minY + 4,
                                "The terminal cursor must stay above the keyboard accessory")
 
@@ -110,12 +130,136 @@ final class MoshroomDeviceUITests: XCTestCase {
       // This local tab is discarded below; the draft is deliberately never sent.
       if orientation == .portrait {
         try tap("terminal.compose")
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "draft only", "Reopening must preserve this tab's draft")
         composer.tap()
         composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "draft only".count))
         try tap("composer.close")
       }
     }
   }
+
+  #if targetEnvironment(simulator)
+  // These routes exercise the actual setup actions. Only run with the dedicated empty
+  // simulator bundle. Leave host records, saved sessions and the keychain untouched.
+  private func launchEmptyInstallation(skipTour: Bool = true) throws {
+    try XCTSkipUnless(Bundle(for: type(of: self)).bundleIdentifier == "com.example.moshroom.finalreview.uitests")
+    app.launchArguments = ["-moshroom-welcome-tour", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    XCUIDevice.shared.orientation = .portrait
+    app.launch()
+    XCTAssertTrue(app.buttons["tour.skip"].waitForExistence(timeout: 30))
+    if skipTour { try tap("tour.skip") }
+  }
+
+  private func capture(_ name: String) {
+    let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    image.name = name
+    image.lifetime = .keepAlways
+    add(image)
+  }
+
+  func testFirstHostKeyboard() throws {
+    try launchEmptyInstallation(skipTour: false)
+    try tap("tour.add-host")
+    let alias = app.textFields["field.Alias"]
+    XCTAssertTrue(alias.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    // Type without tapping any field. Tapping the destination would mask focus failures.
+    app.typeText("my demo")
+    XCTAssertEqual(alias.value as? String, "my-demo")
+    capture("host-alias")
+    for (field, value) in [("Description", "demo"), ("Address", "demo.invalid"), ("Port", "99999")] {
+      app.typeText("\n")
+      app.typeText(value)
+      XCTAssertEqual(app.textFields["field." + field].value as? String, value)
+    }
+    XCTAssertFalse(app.buttons["Save"].isEnabled, "Out-of-range SSH port")
+    capture("host-port")
+    try tap("field.next")
+    app.typeText("review")
+    XCTAssertEqual(app.textFields["field.User"].value as? String, "review")
+    app.typeText("\n")
+    XCTAssertTrue(app.secureTextFields["field.Password"].waitForExistence(timeout: 5))
+    capture("host-password")
+    try tap("Discard")
+  }
+
+  func testEmptyToolsSetup() throws {
+    for name in ["moshvault", "moshxplore", "moshify"] {
+      try launchEmptyInstallation()
+      try tap("navigation.launcher")
+      try tap("launcher." + name)
+      if name == "moshvault" {
+        XCTAssertTrue(app.staticTexts["Your password vault"].waitForExistence(timeout: 5))
+        capture("empty-vault")
+        continue
+      }
+      XCTAssertTrue(app.buttons["setup.add-host"].waitForExistence(timeout: 5))
+      capture("empty-" + name)
+      try tap("setup.add-host")
+      XCTAssertTrue(app.textFields["field.Alias"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+      try tap("Discard")
+    }
+  }
+
+  func testKeyEditorAutofocus() throws {
+    try launchEmptyInstallation()
+    try tap("navigation.launcher")
+    try tap("launcher.settings")
+    try tap("Keys & Certificates")
+    try tap("Add Key")
+    XCTAssertTrue(app.buttons["keys.generate"].waitForExistence(timeout: 6))
+    capture("key-options")
+    // This opens the editor. Do not press Create or import anything.
+    try tap("keys.generate")
+    let name = app.textFields["field.keyName"]
+    XCTAssertTrue(name.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+    let previous = try XCTUnwrap(name.value as? String)
+    app.typeText("7")
+    XCTAssertEqual(name.value as? String, previous + "7")
+    capture("key-name")
+  }
+
+  func testTourKeyShortcut() throws {
+    try launchEmptyInstallation(skipTour: false)
+    for _ in 0..<5 { try tap("tour.next") }
+    try tap("tour.keys")
+    XCTAssertTrue(app.buttons["keys.generate"].waitForExistence(timeout: 6))
+    try tap("Close")
+    XCTAssertTrue(app.buttons["Add Key"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Add Key"].isHittable)
+  }
+
+  func testSettingsSearchAndBack() throws {
+    try launchEmptyInstallation()
+    try tap("navigation.launcher")
+    try tap("launcher.settings")
+    let search = app.textFields["settings.search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 6))
+    search.tap()
+    search.typeText("theme")
+    let theme = app.buttons["Theme & Font"]
+    XCTAssertTrue(theme.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["settings.typing"].exists)
+    capture("settings-search")
+    try tap("Theme & Font")
+    XCTAssertTrue(app.buttons["Add a theme"].waitForExistence(timeout: 6))
+    let preview = app.descendants(matching: .any)["style.preview"]
+    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Default"), object: preview)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    capture("settings-theme")
+    try tap("Back")
+    XCTAssertEqual(search.value as? String, "theme")
+    try tap("Clear search")
+    search.tap()
+    search.typeText("welcome tour")
+    try tap("settings.welcome-tour")
+    XCTAssertTrue(app.staticTexts["tour.title"].waitForExistence(timeout: 6))
+    try tap("tour.skip")
+  }
+  #endif
 
   func testWelcomeTourAccessibility() throws {
     try auditWelcomeTour(contentSize: nil)
@@ -217,7 +361,10 @@ final class MoshroomDeviceUITests: XCTestCase {
   private func tap(_ identifier: String, timeout: TimeInterval = 5) throws {
     let button = app.buttons[identifier]
     XCTAssertTrue(button.waitForExistence(timeout: timeout), "Missing control: \(identifier)")
-    XCTAssertTrue(button.isHittable, "Unreachable control: \(identifier)")
+    if !button.isHittable {
+      let reachable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in button.isHittable }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: timeout), .completed, "Unreachable control: \(identifier)")
+    }
     button.tap()
   }
 
@@ -235,6 +382,8 @@ final class MoshroomDeviceUITests: XCTestCase {
       if let originalTab, app.buttons[originalTab].isHittable { app.buttons[originalTab].tap() }
       else if app.buttons["Close"].isHittable { app.buttons["Close"].tap() }
     }
+    // The short landscape list may not have materialized the typing picker yet.
+    XCUIDevice.shared.orientation = .portrait
     var restoredMode = originalMode == nil
     if let originalMode, app.buttons["navigation.launcher"].isHittable {
       app.buttons["navigation.launcher"].tap()

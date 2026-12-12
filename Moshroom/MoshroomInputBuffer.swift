@@ -1,6 +1,20 @@
 // Copyright (C) 2026 Moshroom. Licensed under GPLv3; see COPYING.
 
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+/// Keyboard notifications include frames outside the screen when the keyboard hides.
+/// Only the part covering the bottom edge can displace the terminal.
+enum MoshroomKeyboardGeometry {
+  static func dockedHeight(_ frame: CGRect, in bounds: CGRect) -> CGFloat {
+    let visible = frame.intersection(bounds)
+    guard !visible.isEmpty, visible.width >= bounds.width * 0.8,
+          visible.maxY >= bounds.maxY - 1 else { return 0 }
+    return visible.height
+  }
+}
 
 /// A UTF-16 marked range belongs to UIKit. Diff only the committed prefix, by grapheme, and
 /// never retract text just because an input method has temporarily marked it for replacement.

@@ -60,7 +60,8 @@ struct ImportKeyView: View {
             id: "keyName",
             nextId: "keyComment",
             autocorrectionType: .no,
-            autocapitalizationType: .none
+            autocapitalizationType: .none,
+            autofocus: true
           )
         }
       }
@@ -75,7 +76,7 @@ struct ImportKeyView: View {
             id: "keyComment",
             returnKeyType: .continue,
             onReturn: {
-              if state.saveKey() {
+              if state.isValid && state.saveKey() {
                 onSuccess()
               }
             },
@@ -94,7 +95,7 @@ struct ImportKeyView: View {
     .moshReadableWidth()
     .moshSheetChrome(title: state.incompleteMatch == nil ? "Import \(state.keyType) Key" : "Restore \(state.keyType) Key", onClose: onCancel) {
       Button(action: {
-        if state.saveKey() {
+        if state.isValid && state.saveKey() {
           onSuccess()
         }
       }) { MoshNavLabel(title: state.incompleteMatch == nil ? "Import" : "Restore") }

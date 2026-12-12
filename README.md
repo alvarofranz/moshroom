@@ -178,6 +178,12 @@ device in Xcode; for command-line builds, pass `SUPPORTS_MACCATALYST=NO` so Xcod
 The tests cover the tour in both orientations, its accessibility, and the software keyboard.
 Keyboard checks create and close their own local tab and restore the previous typing mode.
 
+The extra setup tests run only in an empty iOS Simulator build with the test bundle ID
+`com.example.moshroom.finalreview.uitests`. They cover Alias autofocus, port validation,
+keyboard navigation, the new-key editor, Settings search and the empty Files, Music and Vault
+screens. They leave the host form unsaved and stop before creating a key. The distributed SSH
+frameworks require device or Catalyst builds unless you supply simulator-compatible libraries.
+
 `testStoreScreenshots` captures six scenes using the actual UI with sample data. Its development
 launch argument, `-moshroom-store-capture`, bypasses sessions, saved hosts and cloud startup.
 Set `MOSHROOM_STORE_SCENE` to `terminal`, `composer`, `connect`, `files`, `tools` or `typing` to

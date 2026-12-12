@@ -25,30 +25,18 @@
 import SwiftUI
 
 struct Row<Content: View, Details: View>: View {
-  var content: () ->  Content
-  var details: () ->  Details
-  
-  var body: some View {
-    HStack {
-      content()
-      Spacer()
-      Chevron()
-    }
-    .overlay(NavButton(details: details))
-  }
-}
+  let content: () -> Content
+  let details: () -> Details
 
-
-struct RowWithStoryBoardId<Content: View>: View {
-  var content: () ->  Content
-  var storyBoardId: String
-  
   var body: some View {
-    HStack {
-      content()
-      Spacer()
-      Chevron()
+    NavButton { nav in
+      UIHostingController(rootView: details().environmentObject(nav))
+    } content: {
+      HStack {
+        content()
+        Spacer()
+        Chevron().accessibilityHidden(true)
+      }
     }
-    .overlay(StoryBoardNavButton(storyBoardID: storyBoardId))
   }
 }

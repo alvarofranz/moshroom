@@ -27,17 +27,24 @@ struct StyleCustomizationView: View {
   @Environment(\.verticalSizeClass) private var verticalSize
   @ObservedObject private var store = TerminalStyleStore.shared
 
-  @State private var editingStyle: TerminalStyle = TerminalStyle.makeBuiltInDefault()
-  @State private var isLoaded = false
+  @State private var editingStyle = TerminalStyleStore.shared.selectedStyle
+  @State private var hasChanges = false
   @State private var themes: [MoshTheme] = []
   @State private var fonts: [MoshFont] = []
-  @State private var previewRevision: Int = 0
+  @State private var previewReady = false
 
   var body: some View {
     VStack(spacing: 0) {
       // -- Pinned Preview --
-      TerminalPreviewCell(style: editingStyle, revision: previewRevision)
-        .frame(height: verticalSize == .compact ? 82 : 174)
+      TerminalPreviewCell(style: editingStyle, ready: $previewReady)
+        .frame(height: verticalSize == .compact ? 82 : 150)
+        .overlay {
+          if !previewReady { ProgressView().accessibilityLabel("Loading terminal preview") }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("style.preview")
+        .accessibilityLabel("Terminal preview")
+        .accessibilityValue(previewReady ? editingStyle.themeName : "Loading")
 
       Text("Changes apply to new terminal sessions.")
         .font(.footnote)
@@ -146,10 +153,6 @@ struct StyleCustomizationView: View {
     }
     .moshHubChromeBack(title: "Theme & Font")
     .onAppear {
-      if !isLoaded {
-        ensureEditableStyle()
-        isLoaded = true
-      }
       reloadResources()
     }
     .onDisappear {
@@ -159,31 +162,25 @@ struct StyleCustomizationView: View {
 
   // MARK: - Style Management
 
-  private func ensureEditableStyle() {
-    if store.selectedStyleID == nil {
-      let custom = store.createStyle(
-        name: "Custom",
-        themeName: store.builtInDefault.themeName,
-        fontName: store.builtInDefault.fontName,
-        fontSize: store.builtInDefault.fontSize,
-        cursorBlink: store.builtInDefault.cursorBlink,
-        boldMode: store.builtInDefault.boldMode,
-        boldAsBright: store.builtInDefault.boldAsBright
-      )
-      store.setSelected(custom.id)
-    }
-    editingStyle = store.selectedStyle
-  }
-
-  /// Persist current editing state to the store so the MoshroomDefaults bridge
-  /// exposes the new values, then bump revision to trigger TermView reload.
+  // Viewing the settings should never create a custom style or change other windows.
   private func applyToPreview() {
-    store.updateStyle(editingStyle)
-    previewRevision += 1
+    guard editingStyle != store.selectedStyle else { return }
+    if editingStyle.id == store.builtInDefault.id {
+      editingStyle = store.createStyle(
+        name: "Custom", themeName: editingStyle.themeName, fontName: editingStyle.fontName,
+        fontSize: editingStyle.fontSize, cursorBlink: editingStyle.cursorBlink,
+        boldMode: editingStyle.boldMode, boldAsBright: editingStyle.boldAsBright
+      )
+      store.setSelected(editingStyle.id)
+    } else {
+      store.updateStyle(editingStyle)
+    }
+    hasChanges = true
   }
 
   private func saveChanges() {
-    store.updateStyle(editingStyle)
+    guard hasChanges else { return }
+    hasChanges = false
     MoshroomDefaults.save()
     NotificationCenter.default.post(name: NSNotification.Name(MoshAppearanceChanged), object: nil)
   }
@@ -344,11 +341,10 @@ struct StyleImportView: View {
 
 struct TerminalPreviewCell: UIViewRepresentable {
   var style: TerminalStyle
-  /// Bump this to force a reload in updateUIView.
-  var revision: Int
+  @Binding var ready: Bool
 
   func makeCoordinator() -> Coordinator {
-    Coordinator()
+    Coordinator(style: style, ready: $ready)
   }
 
   func makeUIView(context: Context) -> TermView {
@@ -362,19 +358,33 @@ struct TerminalPreviewCell: UIViewRepresentable {
   }
 
   func updateUIView(_ termView: TermView, context: Context) {
+    guard style != context.coordinator.style else { return }
+    context.coordinator.style = style
     termView.applyTermUIState(TermUIState(style: style))
     termView.setCursorBlink(style.cursorBlink)
   }
 
   class Coordinator: NSObject, TermViewDeviceProtocol {
     weak var termView: TermView?
+    var style: TerminalStyle
+    @Binding var ready: Bool
+
+    init(style: TerminalStyle, ready: Binding<Bool>) {
+      self.style = style
+      _ready = ready
+    }
 
     var rawMode: Bool = false
 
     func viewIsReady() {
       guard let tv = termView else { return }
-      tv.setWidth(60)
-      writeColorShowcase()
+      let palette = (40...47).map { "\u{1b}[\($0)m   \u{1b}[0m" }.joined()
+      tv.write([
+        "\u{1b}[1;32mstudio\u{1b}[0m \u{1b}[36m~/music\u{1b}[0m $ ls",
+        "\u{1b}[1;34malbums/\u{1b}[0m  \u{1b}[35mmix.flac\u{1b}[0m  notes.txt",
+        palette, "\u{1b}[1;32mstudio\u{1b}[0m \u{1b}[36m~/music\u{1b}[0m $ "
+      ].joined(separator: "\r\n"))
+      ready = true
     }
 
     func viewFontSizeChanged(_ size: Int) {}
@@ -387,17 +397,5 @@ struct TerminalPreviewCell: UIViewRepresentable {
     func viewAPICall(_ api: String!, andJSONRequest request: String!) {}
     func viewNotify(_ data: [AnyHashable: Any]!) {}
     func viewDidReceiveBellRing() {}
-
-    private func writeColorShowcase() {
-      let fgs = ["    m","   1m","  30m","1;30m","  31m","1;31m","  32m","1;32m",
-                 "  33m","1;33m","  34m","1;34m","  35m","1;35m","  36m","1;36m","  37m","1;37m"]
-      let bgs = ["40m","41m","42m","43m","44m","45m","46m","47m"]
-      var lines: [String] = []
-      for fg in fgs {
-        let line = bgs.map { " \u{1b}[\(fg)\u{1b}[\($0)  gYw \u{1b}[0m" }.joined()
-        lines.append(line)
-      }
-      termView?.write(lines.joined(separator: "\r\n"))
-    }
   }
 }

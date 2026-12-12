@@ -64,10 +64,11 @@ struct PassphraseView: View {
           "Passphrase",
           text: $_passphrase,
           id: "passphrase",
-          onReturn: _unlock,
+          onReturn: { if !_passphrase.isEmpty { _unlock() } },
           secureTextEntry: true,
           autocorrectionType: .no,
-          autocapitalizationType: .none
+          autocapitalizationType: .none,
+          autofocus: true
         )
       }
     }
@@ -87,9 +88,6 @@ struct PassphraseView: View {
       Button(action: _unlock) { MoshNavLabel(title: "Unlock") }
         .buttonStyle(.plain)
         .disabled(_passphrase.isEmpty)
-    }
-    .onAppear() {
-      FixedTextField.becomeFirstReponder(id: "passphrase")
     }
     .alert(errorMessage: $_errorMessage)
   }

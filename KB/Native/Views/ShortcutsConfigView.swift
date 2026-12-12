@@ -61,27 +61,33 @@ struct ActionsList: View {
 
   private func _rowCustomSequence() -> some View {
     let checked = shortcut.action.isCustomHEX
-    return HStack {
-      Text(checked ? "Press \(shortcut.action.title)" : "Press Custom Sequence")
-      Spacer()
-      Checkmark(checked: checked)
+    return NavButton { nav in
+      UIHostingController(rootView: CustomSequenceView(shortcut: shortcut).environmentObject(nav))
+    } content: {
+      HStack {
+        Text(checked ? "Press \(shortcut.action.title)" : "Press Custom Sequence")
+        Spacer()
+        Checkmark(checked: checked)
+      }
+      .accessibilityAddTraits(checked ? .isSelected : [])
     }
-    .overlay(NavButton(details: {
-      CustomSequenceView(shortcut: self.shortcut)
-    }))
   }
 
   private func _row(value: KeyBindingAction) -> some View {
-    HStack {
-      Text(value.title)
-      Spacer()
-      Checkmark(checked: shortcut.action.id == value.id)
-    }.overlay(
-      Button(action: {
-        self.shortcut.action = value
-      }, label: { EmptyView() }
-      )
-    )
+    let selected = shortcut.action.id == value.id
+    return Button {
+      shortcut.action = value
+    } label: {
+      HStack {
+        Text(value.title)
+        Spacer()
+        Checkmark(checked: selected)
+      }
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 

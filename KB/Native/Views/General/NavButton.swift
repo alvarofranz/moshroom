@@ -24,33 +24,22 @@
 
 import SwiftUI
 
-struct NavButton<Details: View>: View {
-  @EnvironmentObject var nav: Nav
-  var details: () ->  Details
-  
+/// The visible row is also the accessible button, including its trailing whitespace.
+struct NavButton<Content: View>: View {
+  @EnvironmentObject private var nav: Nav
+  let destination: (Nav) -> UIViewController
+  let content: () -> Content
+
   var body: some View {
-    Button(action: {
-      let rootView = self.details().environmentObject(self.nav)
-      let vc = UIHostingController(rootView: rootView)
-      self.nav.navController.pushViewController(vc, animated: true)
-      }, label: { EmptyView() })
-    // NB: never apply a button style here NOR wrap the pushed rootView in one. This row-tap button
-    // has an EmptyView label, and so do the nested Row/NavButtons inside detail screens — a
-    // .borderless style collapses their hit target and kills navigation on Catalyst. Screens that
-    // need the iOS-flat look style their specific (visible-label) nav-bar buttons directly instead.
-  }
-}
-struct StoryBoardNavButton: View {
-  @EnvironmentObject var nav: Nav
-  var storyBoardID: String
-  
-  var body: some View {
-    Button(action: {
-//      let rootView = self.details().environmentObject(self.nav)
-//      let vc = UIHostingController(rootView: rootView)
-      let storyboard = UIStoryboard(name: "Settings", bundle: nil)
-      let vc = storyboard.instantiateViewController(identifier: storyBoardID)
-      self.nav.navController.pushViewController(vc, animated: true)
-      }, label: { EmptyView() })
+    Button {
+      nav.navController.view.endEditing(true)
+      nav.navController.pushViewController(destination(nav), animated: true)
+    } label: {
+      content()
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
   }
 }

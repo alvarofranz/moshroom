@@ -54,16 +54,16 @@ final class MoshroomTyping: ObservableObject {
       })
     }
     #if !targetEnvironment(macCatalyst)
-    // A keystroke can mark a keyboard GameController never reported, and no disconnect will ever
-    // clear that. A docked, full-size software keyboard is proof that no keyboard is attached.
+    // GameController can still report a keyboard while the full software keyboard is up.
+    // Prefer the visible keyboard until a new hardware press or connection event.
     observers.append(nc.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] n in
-      guard let self, self.hardwareKeyboard, GCKeyboard.coalesced == nil,
+      guard let self, self.hardwareKeyboard,
             let frame = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
             let screen = (n.object as? UIScreen)
               ?? UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.screen }).first else { return }
       let bounds = screen.bounds
       // The shortcuts bar shown with a hardware keyboard is full width too, but short.
-      if frame.height >= 150, frame.width >= bounds.width * 0.8, frame.maxY >= bounds.maxY - 1 {
+      if MoshroomKeyboardGeometry.dockedHeight(frame, in: bounds) >= 150 {
         self.updateHardware(false)
       }
     })

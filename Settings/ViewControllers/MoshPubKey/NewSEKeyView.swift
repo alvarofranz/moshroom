@@ -43,7 +43,8 @@ struct NewSEKeyView: View {
           id: "keyName",
           nextId: "keyComment",
           autocorrectionType: .no,
-          autocapitalizationType: .none
+          autocapitalizationType: .none,
+          autofocus: true
         )
       }
       
@@ -72,12 +73,10 @@ struct NewSEKeyView: View {
         .disabled(!_state.isValid)
     }
     .alert(errorMessage: $_state.errorMessage)
-    .onAppear(perform: {
-      FixedTextField.becomeFirstReponder(id: "keyName")
-    })
   }
   
   private func _createKey() {
+    guard _state.isValid else { return }
     if _state.createKey() {
       onSuccess()
     }

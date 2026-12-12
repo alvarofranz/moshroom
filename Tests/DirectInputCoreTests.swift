@@ -2,6 +2,9 @@
 // Run with Tests/run-direct-input-tests.sh. No app, network, user defaults or saved hosts.
 
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 @main enum DirectInputCoreTests {
   static var assertions = 0
@@ -10,6 +13,17 @@ import Foundation
     precondition(condition(), message)
   }
   static func main() {
+    let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+    func covered(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> CGFloat {
+      MoshroomKeyboardGeometry.dockedHeight(CGRect(x: x, y: y, width: width, height: height), in: bounds)
+    }
+    check(covered(0, 480, 400, 320) == 320, "Docked keyboard")
+    check(covered(0, 800, 400, 320) == 0, "Hidden keyboard must preserve hardware mode")
+    check(covered(0, 756, 400, 320) == 44, "Only the visible shortcut bar counts")
+    check(covered(0, 240, 400, 320) == 0, "Undocked keyboard")
+    check(covered(80, 520, 240, 280) == 0, "Floating keyboard")
+    check(covered(390, 510, 400, 290) == 0, "Keyboard in a different window")
+    check(MoshroomKeyboardGeometry.dockedHeight(.null, in: bounds) == 0, "Missing frame")
     var buffer = MoshroomInputBuffer()
     func change(_ text: String, marked: Int? = nil, expected: String, clears: Bool = false) {
       guard case .change(let delta) = buffer.update(text: text, markedStart: marked) else {
